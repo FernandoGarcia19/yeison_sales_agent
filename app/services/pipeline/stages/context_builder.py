@@ -126,7 +126,7 @@ class ContextBuilderStage(BasePipelineStage):
                 )
             )
             # The whole catalogue is cached (the old key held only 5 products); v2 has kind and sheet (Y-103)
-            inventory_cache_key = build_inventory_cache_key(context.tenant_id) + ":catalogue:v2"
+            inventory_cache_key = build_inventory_cache_key(context.tenant_id) + ":catalogue:v3"  # v3: with the photo key (Y-72)
             catalogue = await cache_get(inventory_cache_key)
             if catalogue is not None:
                 self.log_info("inventory_from_cache", tenant_id=context.tenant_id)

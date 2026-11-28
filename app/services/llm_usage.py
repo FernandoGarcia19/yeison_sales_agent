@@ -92,15 +92,31 @@ async def _write(row: dict[str, Any]) -> None:
 
 def record(context: Any, feature: str, model: str, response: Any) -> None:
     """Record one call for the business of `context` (a PipelineContext), in the background."""
+    input_tokens, output_tokens, cached = _tokens(getattr(response, "usage", None))
+    _record(context, feature, model, input_tokens, output_tokens, cached,
+            cost_of(model, input_tokens, output_tokens, cached))
+
+
+def record_transcription(context: Any, model: str, seconds: float, response: Any = None) -> None:
+    """One voice note turned into text (Y-72): priced by the minute (TRANSCRIPTION_USD_PER_MINUTE).
+    The audio and text tokens, when OpenAI reports them, are kept as input and output."""
+    usage = getattr(response, "usage", None)
+    get = (lambda k: usage.get(k)) if isinstance(usage, dict) else (lambda k: getattr(usage, k, None))
+    input_tokens = int((get("input_tokens") if usage is not None else 0) or 0)
+    output_tokens = int((get("output_tokens") if usage is not None else 0) or 0)
+    usd = max(float(seconds or 0), 1.0) / 60 * float(settings.transcription_usd_per_minute)
+    _record(context, "sales.transcription", model, input_tokens, output_tokens, 0, Decimal(str(round(usd, 6))))
+
+
+def _record(context: Any, feature: str, model: str, input_tokens: int, output_tokens: int, cached: int,
+            cost: Optional[Decimal]) -> None:
     tenant_id = getattr(context, "tenant_id", None)
     if not tenant_id:
         return  # not identified yet (e.g. a number with no agent): nothing to charge
-    input_tokens, output_tokens, cached = _tokens(getattr(response, "usage", None))
     row = {"tenant_id": tenant_id, "agent_instance_id": getattr(context, "agent_instance_id", None),
            "service": "sales", "feature": feature, "model": model or "unknown",
            "input_tokens": input_tokens, "output_tokens": output_tokens, "cached_tokens": cached,
-           "cost_usd": cost_of(model, input_tokens, output_tokens, cached),
-           "reference": (getattr(context, "message_sid", None) or None)}
+           "cost_usd": cost, "reference": (getattr(context, "message_sid", None) or None)}
     try:
         task = asyncio.get_running_loop().create_task(_write(row))
     except RuntimeError:

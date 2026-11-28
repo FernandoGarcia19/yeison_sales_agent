@@ -20,10 +20,10 @@ from app.integrations.whatsapp.evolution import (
     skip_reason,
 )
 from app.integrations.whatsapp.validator import validate_evolution_webhook, validate_twilio_signature
-from app.schemas.pipeline import PipelineContext
 from app.schemas.webhook import TwilioWebhookRequest, WhatsAppWebhookRequest
 from app.services import connection_updates, turn_failure
-from app.services.batch_manager import enqueue_message
+from app.services import location as shared_location
+from app.services.batch_manager import build_batch_context, enqueue_message
 from app.services.pipeline.runner import PipelineRunner
 
 logger = structlog.get_logger()
@@ -35,9 +35,21 @@ def _build_form_media_urls(form_data: dict[str, str]) -> list[str]:
     media_urls: list[str] = []
     for index in range(5):
         media_url = form_data.get(f"MediaUrl{index}")
-        if media_url:
+        if media_url and not str(form_data.get(f"MediaContentType{index}") or "").startswith("audio/"):
             media_urls.append(media_url)
     return media_urls
+
+
+def _build_form_voice_notes(form_data: dict[str, str]) -> list[dict]:
+    """Twilio sends a voice note as media with an audio/* type (Y-72): it is transcribed, not a receipt."""
+    notes = []
+    for index in range(5):
+        media_url = form_data.get(f"MediaUrl{index}")
+        content_type = str(form_data.get(f"MediaContentType{index}") or "")
+        if media_url and content_type.startswith("audio/"):
+            notes.append({"url": media_url, "seconds": None, "bytes": None,
+                          "mimetype": content_type.split(";")[0].strip()})
+    return notes
 
 
 async def _handle_inbound_whatsapp_webhook(
@@ -60,6 +72,8 @@ async def _handle_inbound_whatsapp_webhook(
                 body=webhook_data.Body,
                 profile_name=webhook_data.ProfileName,
                 media_urls=webhook_data.get_media_urls(),
+                voice_notes=webhook_data.voice_notes,
+                location=webhook_data.location,
             )
             logger.info(
                 "message_enqueued_for_batching",
@@ -153,6 +167,8 @@ async def receive_twilio_webhook(
     MessagingServiceSid: str = Form(default=None),
     Latitude: str = Form(default=None),
     Longitude: str = Form(default=None),
+    Address: str = Form(default=None),
+    Label: str = Form(default=None),
     MediaUrl0: str = Form(default=None),
     MediaContentType0: str = Form(default=None),
     MediaUrl1: str = Form(default=None),
@@ -170,20 +186,24 @@ async def receive_twilio_webhook(
     if not is_valid:
         raise HTTPException(status_code=403, detail="Invalid signature")
 
+    media_form = {
+        "MediaUrl0": MediaUrl0, "MediaContentType0": MediaContentType0,
+        "MediaUrl1": MediaUrl1, "MediaContentType1": MediaContentType1,
+        "MediaUrl2": MediaUrl2, "MediaContentType2": MediaContentType2,
+        "MediaUrl3": MediaUrl3, "MediaContentType3": MediaContentType3,
+        "MediaUrl4": MediaUrl4, "MediaContentType4": MediaContentType4,
+    }
+    location = shared_location.from_coordinates(Latitude, Longitude, Label, Address) if Latitude else None
     webhook_data = TwilioWebhookRequest(
         provider="twilio",
         message_id=MessageSid,
         sender_phone=From.replace("whatsapp:", ""),
         recipient_phone=To.replace("whatsapp:", ""),
-        body=Body,
+        body=Body or (shared_location.message_text(location) if location else ""),
         profile_name=ProfileName,
-        media_urls=_build_form_media_urls({
-            "MediaUrl0": MediaUrl0,
-            "MediaUrl1": MediaUrl1,
-            "MediaUrl2": MediaUrl2,
-            "MediaUrl3": MediaUrl3,
-            "MediaUrl4": MediaUrl4,
-        }),
+        media_urls=_build_form_media_urls(media_form),
+        voice_notes=_build_form_voice_notes(media_form),
+        location=location,
         instance_name=MessagingServiceSid,
         raw_payload=dict(form_data),
     )
@@ -202,14 +222,13 @@ async def process_message_pipeline(webhook_data: WhatsAppWebhookRequest):
     context = None
 
     try:
-        context = PipelineContext(
-            message_sid=webhook_data.MessageSid,
-            sender_phone=webhook_data.sender_phone,
-            recipient_phone=webhook_data.recipient_phone,
-            message_body=webhook_data.Body,
-            profile_name=webhook_data.ProfileName,
-            media_urls=webhook_data.get_media_urls(),
-        )
+        # A batch of one: voice notes and the location reach the pipeline as in a batch (Y-72)
+        context = build_batch_context([{
+            "message_sid": webhook_data.MessageSid, "body": webhook_data.Body,
+            "received_at": datetime.utcnow().timestamp(), "profile_name": webhook_data.ProfileName,
+            "media_urls": webhook_data.get_media_urls(), "voice_notes": webhook_data.voice_notes,
+            "location": webhook_data.location,
+        }], sender_phone=webhook_data.sender_phone, recipient_phone=webhook_data.recipient_phone)
 
         pipeline_runner = PipelineRunner()
         result = await pipeline_runner.run(context)

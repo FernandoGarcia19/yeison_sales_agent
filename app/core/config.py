@@ -57,6 +57,15 @@ class Settings(BaseSettings):
     prompt_cache_enabled: bool = True
     # USD per 1M tokens for models not in app/services/llm_usage.KNOWN_PRICES, as JSON (Y-15)
     llm_prices: Optional[str] = None
+    # Voice notes (Y-72): OpenAI speech to text (always OpenAI, also with OpenRouter on), the longest and
+    # heaviest note it takes, and its price per minute for llm_usage (gpt-4o-mini-transcribe: USD 0.003)
+    transcription_model: str = "gpt-4o-mini-transcribe"
+    transcription_usd_per_minute: float = 0.003
+    voice_max_seconds: int = 180
+    voice_max_bytes: int = 4 * 1024 * 1024
+    # Product photos the agent sends at most per message, and how long their signed links last
+    product_photos_max: int = 3
+    product_photo_url_seconds: int = 3600
     openai_temperature: float = 0.7
     openai_max_tokens: int = 500
     

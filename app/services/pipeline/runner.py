@@ -20,6 +20,7 @@ from app.services.pipeline.stages.validator import ValidationStage
 from app.services.pipeline.stages.identifier import IdentificationStage
 from app.services.pipeline.stages.classifier import ClassificationStage
 from app.services.pipeline.stages.usage_gate import UsageGateStage
+from app.services.pipeline.stages.transcription import TranscriptionStage
 from app.services.pipeline.stages.context_builder import ContextBuilderStage
 from app.services.pipeline.stages.action_executor import ActionExecutorStage
 from app.services.pipeline.stages.response_generator import ResponseGeneratorStage
@@ -49,6 +50,7 @@ class PipelineRunner:
         self._validation_stage = ValidationStage()
         self._identification_stage = IdentificationStage()
         self._usage_gate_stage = UsageGateStage()
+        self._transcription_stage = TranscriptionStage()
         self._classification_stage = ClassificationStage()
         self._context_builder_stage = ContextBuilderStage()
         self._action_stage = ActionExecutorStage()
@@ -58,6 +60,7 @@ class PipelineRunner:
             self._validation_stage,
             self._identification_stage,
             self._usage_gate_stage,
+            self._transcription_stage,  # voice notes become text before the classifier (Y-72)
             self._classification_stage,
             self._context_builder_stage,
             self._action_stage,
@@ -67,6 +70,7 @@ class PipelineRunner:
             "ValidationStage": PipelineStageEnum.VALIDATION,
             "IdentificationStage": PipelineStageEnum.IDENTIFICATION,
             "UsageGateStage": PipelineStageEnum.IDENTIFICATION,
+            "TranscriptionStage": PipelineStageEnum.IDENTIFICATION,
             "ClassificationStage": PipelineStageEnum.CLASSIFICATION,
             "ContextBuilderStage": PipelineStageEnum.CONTEXT_BUILDING,
             "ActionExecutorStage": PipelineStageEnum.ACTION_EXECUTION,

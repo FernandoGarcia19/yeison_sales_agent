@@ -36,6 +36,7 @@ class InventoryTenant(Base, TimestampMixin, ActiveMixin):
     quantity: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     track_stock: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    image: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # R2 key of the photo (Y-72)
     # Services and plans (Y-103): what it is, its sheet (fields and questions) and how long a service takes
     kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="product")
     details: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))

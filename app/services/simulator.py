@@ -6,7 +6,9 @@ transaction that is rolled back, and every outgoing message captured. The conver
 between turns (messages, state, cart, bank QR charges) lives in Redis for a day, so
 nothing of the test ever reaches leads, conversations, sales, stock or the metrics.
 
-Actions: message (the customer writes), receipt (sends a payment receipt photo),
+Actions: message (the customer writes), voice (a voice note, simulated: its text comes with it and
+no model transcribes it), location (the customer shares a location; La Paz if none is given),
+receipt (sends a payment receipt photo),
 pay (the bank confirms a pending bank QR), approve / reject (the supervisor's Telegram
 buttons) and reset.
 """
@@ -30,7 +32,9 @@ logger = structlog.get_logger()
 
 STATE_TTL = 24 * 3600
 CUSTOMER_NAME = "Cliente de prueba"
-ACTIONS = {"message", "receipt", "pay", "approve", "reject", "resume", "reset"}
+ACTIONS = {"message", "voice", "location", "receipt", "pay", "approve", "reject", "resume", "reset"}
+# Plaza Murillo, La Paz: the test chat's location when the screen sends none
+DEFAULT_LOCATION = {"latitude": -16.495543, "longitude": -68.133542}
 
 
 class SimulatorError(Exception):
@@ -70,7 +74,8 @@ def available_actions(state: Dict[str, Any]) -> List[str]:
 
 
 async def run_turn(tenant_id: int, agent_id: int, session_id: str, action: str,
-                   message: Optional[str] = None, messages: Optional[List[str]] = None) -> Dict[str, Any]:
+                   message: Optional[str] = None, messages: Optional[List[str]] = None,
+                   location: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if action not in ACTIONS:
         raise SimulatorError(422, f"unknown action {action}")
     key = _key(tenant_id, agent_id, session_id)
@@ -79,8 +84,17 @@ async def run_turn(tenant_id: int, agent_id: int, session_id: str, action: str,
         return _view(_empty_state(), [], {"action": "reset"})
     # One message or several in a row (answered together, like a WhatsApp batch)
     texts = [m.strip() for m in (messages if messages else [message or ""]) if m and m.strip()]
-    if action == "message" and not texts:
+    if action in ("message", "voice") and not texts:
         raise SimulatorError(422, "message is empty")
+    shared = None
+    if action == "location":
+        from app.services import location as shared_location
+
+        where = location or DEFAULT_LOCATION
+        shared = shared_location.from_coordinates(where.get("latitude"), where.get("longitude"),
+                                                  where.get("name"), where.get("address") or (texts[0] if texts else None))
+        if not shared:
+            raise SimulatorError(422, "invalid location")
     if any(len(t) > 1000 for t in texts):
         raise SimulatorError(422, "message is too long")
 
@@ -89,9 +103,9 @@ async def run_turn(tenant_id: int, agent_id: int, session_id: str, action: str,
         raise SimulatorError(409, "the previous message is still being answered")
     try:
         state = await cache_get(key) or _empty_state()
-        if action != "message" and action not in available_actions(state):
+        if action not in ("message", "voice", "location") and action not in available_actions(state):
             raise SimulatorError(409, f"{action} is not possible now")
-        state, events, trace = await _run_in_rollback(tenant_id, agent_id, session_id, state, action, texts)
+        state, events, trace = await _run_in_rollback(tenant_id, agent_id, session_id, state, action, texts, shared)
         await cache_set(key, state, ttl=STATE_TTL)
         return _view(state, events, trace)
     finally:
@@ -99,7 +113,7 @@ async def run_turn(tenant_id: int, agent_id: int, session_id: str, action: str,
 
 
 async def _run_in_rollback(tenant_id: int, agent_id: int, session_id: str, state: Dict[str, Any],
-                           action: str, texts: List[str]):
+                           action: str, texts: List[str], shared: Optional[Dict[str, Any]] = None):
     phone = customer_phone(session_id)
     connection = await get_engine().connect()
     transaction = await connection.begin()
@@ -122,8 +136,8 @@ async def _run_in_rollback(tenant_id: int, agent_id: int, session_id: str, state
             await db.commit()
             conversation_id, agent_phone = conversation.id, agent.phone_number
 
-        if action in ("message", "receipt"):
-            trace.update(await _customer_writes(phone, agent_phone or "sim-agent", action, texts))
+        if action in ("message", "voice", "location", "receipt"):
+            trace.update(await _customer_writes(phone, agent_phone or "sim-agent", action, texts, shared))
         elif action == "pay":
             alias = (state["cart_contents"].get("bank_qr") or {}).get("alias")
             run.bank_charges[alias]["estado"] = "PAGADO"
@@ -153,6 +167,14 @@ async def _run_in_rollback(tenant_id: int, agent_id: int, session_id: str, state
     events = _events(run.outbox, phone)
     if action == "message":
         new_state["transcript"].extend({"from": "customer", "text": text, "at": _now()} for text in texts)
+    elif action == "voice":
+        new_state["transcript"].extend({"from": "customer", "text": f"🎤 Nota de voz (simulada): «{text}»",
+                                        "voice": True, "at": _now()} for text in texts)
+    elif action == "location":
+        from app.services import location as shared_location
+
+        new_state["transcript"].append({"from": "customer", "text": shared_location.message_text(shared),
+                                        "location": shared, "at": _now()})
     elif action == "receipt":
         new_state["transcript"].append({"from": "customer", "text": "📎 Comprobante de pago (imagen de prueba)",
                                         "at": _now()})
@@ -203,7 +225,8 @@ async def _seed(db: AsyncSession, agent: AgentInstance, phone: str, state: Dict[
     return conversation, lead
 
 
-async def _customer_writes(phone: str, agent_phone: str, action: str, texts: List[str]) -> Dict[str, Any]:
+async def _customer_writes(phone: str, agent_phone: str, action: str, texts: List[str],
+                           shared: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     from app.services.batch_manager import build_batch_context
     from app.services.pipeline.runner import PipelineRunner
 
@@ -212,6 +235,18 @@ async def _customer_writes(phone: str, agent_phone: str, action: str, texts: Lis
     if action == "receipt":
         queued = [{"message_sid": f"sim-{uuid.uuid4().hex[:12]}", "body": "", "received_at": now,
                    "profile_name": CUSTOMER_NAME, "media_urls": ["simulated://receipt"]}]
+    elif action == "voice":
+        from app.services.transcription import SIMULATED_SCHEME
+
+        queued = [{"message_sid": f"sim-{uuid.uuid4().hex[:12]}", "body": "", "received_at": now + i,
+                   "profile_name": CUSTOMER_NAME, "media_urls": [],
+                   "voice_notes": [{"url": SIMULATED_SCHEME, "text": text, "seconds": max(1, len(text) // 12),
+                                    "mimetype": "audio/ogg"}]} for i, text in enumerate(texts)]
+    elif action == "location":
+        from app.services import location as shared_location
+
+        queued = [{"message_sid": f"sim-{uuid.uuid4().hex[:12]}", "body": shared_location.message_text(shared),
+                   "received_at": now, "profile_name": CUSTOMER_NAME, "media_urls": [], "location": shared}]
     else:
         queued = [{"message_sid": f"sim-{uuid.uuid4().hex[:12]}", "body": text, "received_at": now + i,
                    "profile_name": CUSTOMER_NAME, "media_urls": []} for i, text in enumerate(texts)]
@@ -233,6 +268,11 @@ def understood(context) -> Dict[str, Any]:
         "previous_order_discarded": bool(result.get("previous_order_discarded")),
         "handoff": result.get("action") == "handoff",
         "missing_product": result.get("missing") == "product",
+        # Y-72: what the voice notes said, the photos sent and the shared location
+        "voice_heard": int(getattr(context, "voice_heard", 0) or 0),
+        "voice_unheard": int(getattr(context, "voice_unheard", 0) or 0),
+        "photos_sent": [p.get("name") for p in getattr(context, "photos_sent", None) or []],
+        "location_saved": bool((cart.get("delivery_location") or {}).get("maps_url")),
     }
 
 
@@ -268,7 +308,9 @@ def _events(outbox: List[Dict[str, Any]], phone: str) -> List[Dict[str, Any]]:
         if item["channel"] == "whatsapp" and item.get("to") == phone:
             media = item.get("media_url")
             events.append({"from": "agent", "text": item.get("body") or "", "at": _now(),
-                           "image": "bank_qr" if media == "simulated://bank-qr" else media})
+                           "image": "bank_qr" if media == "simulated://bank-qr" else media,
+                           # a product photo (Y-72): a signed link the screen can show
+                           "photo": "/inventory/" in str(media or "")})
         elif item["channel"] == "whatsapp":
             events.append({"from": "supervisor_whatsapp", "text": item.get("body") or "", "at": _now()})
         elif item["channel"] == "telegram":

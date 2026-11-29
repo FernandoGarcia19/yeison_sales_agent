@@ -60,10 +60,12 @@ class Panel:
         self.tokens[profile] = data["access_token"]
 
     def turn(self, profile: str, agent_id: int, session: str, action: str, message: Optional[str],
-             messages: Optional[List[str]] = None) -> Dict[str, Any]:
+             messages: Optional[List[str]] = None, location: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         payload: Dict[str, Any] = {"session_id": session, "action": action, "message": message}
         if messages:
             payload["messages"] = messages
+        if location:
+            payload["location"] = location
         body = json.dumps(payload).encode()
         headers = {"content-type": "application/json", "authorization": f"Bearer {self.tokens[profile]}"}
         return self._request("POST", f"/agents/{agent_id}/simulator", body, headers)
@@ -131,6 +133,12 @@ def check_turn(expect: Dict[str, Any], view: Dict[str, Any], replies: List[str],
     for pattern in expect.get("not_matches") or []:
         if re.search(pattern, low):
             problems.append(f"dijo algo que coincide con /{pattern}/")
+    # Y-72: product photos the agent sent (events with a photo)
+    photos = [e for e in events if e.get("from") == "agent" and e.get("photo")]
+    if "photos" in expect and len(photos) < int(expect["photos"]):
+        problems.append(f"envió {len(photos)} fotos, se esperaban al menos {expect['photos']}")
+    if "photos_max" in expect and len(photos) > int(expect["photos_max"]):
+        problems.append(f"envió {len(photos)} fotos, más que {expect['photos_max']}")
     if not replies and expect.get("reply", True):
         problems.append("el agente no respondió")
     return problems
@@ -171,16 +179,22 @@ def run_case(panel: Panel, case: Case, agent_id: int) -> List[TurnResult]:
             action = turn.get("action", "message")
             message = turn.get("say")
             many = turn.get("say_many")
+            location = None
+            if turn.get("voice"):  # a voice note whose transcription is the text (Y-72)
+                action, message = "voice", turn["voice"]
+            elif turn.get("location"):  # the customer shares a location; `true` = La Paz
+                action = "location"
+                location = turn["location"] if isinstance(turn["location"], dict) else None
             label = f"{index}. {message or many!r}" if (message or many) else f"{index}. [{action}]"
             started = time.monotonic()
             try:
-                view = panel.turn(case.profile, agent_id, session, action, message, messages=many)
+                view = panel.turn(case.profile, agent_id, session, action, message, messages=many, location=location)
             except RuntimeError as e:
                 results.append(TurnResult(label, [str(e)], [], time.monotonic() - started))
                 break
             # What this turn produced: the agent's messages, the supervisor's notices, stock exits
             events = list(view.get("events") or [])
-            replies = [e["text"] for e in events if e.get("from") == "agent"]
+            replies = [e["text"] for e in events if e.get("from") == "agent" and not e.get("photo")]
             problems = check_turn(turn.get("expect") or {}, view, replies, events, case.never)
             if view.get("trace", {}).get("error"):
                 problems.append(f"error del pipeline: {view['trace']['error']}")

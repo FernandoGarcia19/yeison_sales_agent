@@ -10,6 +10,10 @@ Y-57:
   forms the next batch, which waits for the previous one to finish.
 - The whole batch reaches the pipeline (joined text, every photo), so the classifier sees it all.
 - Customers with queued messages are kept in `batch_pending`; a restarted container answers them.
+
+Y-72: a voice note leaves a «⟦voz:N⟧» slot in the text, in the place of its message; the
+TranscriptionStage (after identification, before the classifier) writes its text there. The last
+location the customer shared goes to the context as the delivery address.
 """
 
 import asyncio
@@ -52,13 +56,17 @@ class BatchMessage:
         body: str,
         received_at: float,
         profile_name: Optional[str] = None,
-        media_urls: list = None
+        media_urls: list = None,
+        voice_notes: list = None,
+        location: Optional[Dict[str, Any]] = None,
     ):
         self.message_sid = message_sid
         self.body = body
         self.received_at = received_at
         self.profile_name = profile_name
         self.media_urls = media_urls or []
+        self.voice_notes = voice_notes or []
+        self.location = location
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for Redis storage."""
@@ -68,6 +76,8 @@ class BatchMessage:
             "received_at": self.received_at,
             "profile_name": self.profile_name,
             "media_urls": self.media_urls,
+            "voice_notes": self.voice_notes,
+            "location": self.location,
         }
 
     @classmethod
@@ -79,6 +89,8 @@ class BatchMessage:
             received_at=data["received_at"],
             profile_name=data.get("profile_name"),
             media_urls=data.get("media_urls", []),
+            voice_notes=data.get("voice_notes") or [],
+            location=data.get("location"),
         )
 
 
@@ -99,12 +111,26 @@ def _pending_member(agent_phone: str, user_phone: str) -> str:
     return json.dumps([agent_phone, user_phone])
 
 
+def voice_slot(index: int) -> str:
+    """Where the text of the voice note `index` of a batch goes (TranscriptionStage fills it)."""
+    return f"⟦voz:{index}⟧"
+
+
 def build_batch_context(messages: List[Dict[str, Any]], sender_phone: str, recipient_phone: str):
-    """The pipeline context of a batch: the texts joined in order and the photos of every message."""
+    """The pipeline context of a batch: the texts joined in order (a voice note leaves its slot), the
+    photos of every message, the voice notes to transcribe and the last location shared."""
     from app.schemas.pipeline import PipelineContext
 
     batch = sorted((BatchMessage.from_dict(m) for m in messages), key=lambda m: m.received_at)
     first = batch[0]
+    voice_notes = []
+    for message in batch:
+        slots = []
+        for note in message.voice_notes:
+            slots.append(voice_slot(len(voice_notes)))
+            voice_notes.append({**note, "slot": slots[-1]})
+        if slots:
+            message.body = "\n".join(part for part in [(message.body or "").strip(), *slots] if part)
     return PipelineContext(
         message_sid=first.message_sid,
         sender_phone=sender_phone,
@@ -112,6 +138,8 @@ def build_batch_context(messages: List[Dict[str, Any]], sender_phone: str, recip
         message_body="\n".join(m.body for m in batch if (m.body or "").strip()),
         profile_name=next((m.profile_name for m in batch if m.profile_name), None),
         media_urls=[url for m in batch for url in m.media_urls],
+        voice_notes=voice_notes,
+        location=next((m.location for m in reversed(batch) if m.location), None),
         is_batch=len(batch) > 1,
         batch_messages=[m.to_dict() for m in batch] if len(batch) > 1 else None,
     )
@@ -124,6 +152,8 @@ async def enqueue_message(
     body: str,
     profile_name: Optional[str] = None,
     media_urls: list = None,
+    voice_notes: list = None,
+    location: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """
     Enqueue a message to the batch queue.
@@ -151,6 +181,8 @@ async def enqueue_message(
         received_at=datetime.utcnow().timestamp(),
         profile_name=profile_name,
         media_urls=media_urls,
+        voice_notes=voice_notes,
+        location=location,
     )
 
     redis = get_redis_client()

@@ -1,0 +1,9 @@
+# Y-72 «listo cuando»: a customer asks by voice note for the photo of a product and gets the photo
+# and the price. Needs a photo on «Bolso de aguayo» in the «moda» account (Inventario → Productos →
+# Agregar foto); the agent sees a new photo within 10 minutes (catalogue cache).
+name = "Nota de voz pidiendo la foto de un producto"
+agent = "moda"
+
+[[turns]]
+voice = "Hola, mándame foto del bolso de aguayo"
+expect = { photos = 1, photos_max = 3, says = ["bs"], not_matches = ["(?i)no (puedo|podemos) (enviar|mandar) fotos", "(?i)https?://"] }

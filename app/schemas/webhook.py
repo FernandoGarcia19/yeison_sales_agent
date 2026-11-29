@@ -19,6 +19,10 @@ class WhatsAppWebhookRequest(BaseModel):
     body: str = Field(default="", description="Message text content")
     profile_name: Optional[str] = Field(None, description="Sender display name")
     media_urls: list[str] = Field(default_factory=list, description="Media URLs")
+    # Y-72: voice notes to transcribe ({"url", "seconds", "mimetype"}) and a shared location
+    # ({"latitude", "longitude", "name", "address", "maps_url"}); never in media_urls (not a receipt)
+    voice_notes: list[dict[str, Any]] = Field(default_factory=list, description="Voice notes")
+    location: Optional[dict[str, Any]] = Field(None, description="Location shared by the customer")
     instance_name: Optional[str] = Field(None, description="Evolution instance name, when available")
     raw_payload: dict[str, Any] = Field(default_factory=dict, description="Original provider payload")
 
@@ -64,11 +68,11 @@ class WhatsAppWebhookRequest(BaseModel):
 
     @property
     def Latitude(self) -> Optional[str]:
-        return None
+        return str(self.location["latitude"]) if self.location else None
 
     @property
     def Longitude(self) -> Optional[str]:
-        return None
+        return str(self.location["longitude"]) if self.location else None
 
     def get_media_urls(self) -> list[str]:
         return list(self.media_urls)

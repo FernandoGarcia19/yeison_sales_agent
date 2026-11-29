@@ -1,0 +1,16 @@
+# Y-72: the customer shares the WhatsApp pin instead of writing the address. It is saved as the
+# delivery address with its Google Maps link, and the agent does not ask for the address again.
+name = "La ubicación compartida es la dirección de entrega"
+agent = "moda"
+
+[[turns]]
+say = "Quiero 1 bolso de aguayo, envíamelo a mi casa"
+expect = { state = "fulfillment_coord", cart = { "Bolso de aguayo" = 1 } }
+
+[[turns]]
+location = { latitude = -16.5205, longitude = -68.1124, address = "Calle 21 de Calacoto" }
+expect = { state = "fulfillment_coord", collected = ["Dirección de entrega"], not_matches = ["(?i)(cu[aá]l es|p[aá]same|ind[ií]came|env[ií]ame) (tu|la) direcci[oó]n"] }
+
+[[turns]]
+say = "Ana Rojas"
+expect = { state = "awaiting_receipt", collected = ["Nombre completo", "Dirección de entrega"], supervisor = true }

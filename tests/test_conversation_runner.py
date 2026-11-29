@@ -41,6 +41,12 @@ def test_no_reply_is_a_problem_unless_expected():
     assert runner.check_turn({"reply": False}, VIEW, [], [], []) == []
 
 
+def test_product_photos_are_counted():
+    events = [{"from": "agent", "text": "*Bolso* — Bs 120.00", "image": "https://r2/x", "photo": True}]
+    assert runner.check_turn({"photos": 1, "photos_max": 3}, VIEW, ["ok"], events, []) == []
+    assert any("fotos" in p for p in runner.check_turn({"photos": 2}, VIEW, ["ok"], events, []))
+
+
 def test_supervisor_events_are_seen():
     events = [{"from": "supervisor_telegram", "text": "Nueva venta"}]
     assert runner.check_turn({"supervisor": True}, VIEW, ["ok"], events, []) == []
@@ -52,8 +58,9 @@ def test_every_case_file_is_valid(path):
     case = runner.Case.load(path, defaults)
     assert case.name and case.profile in {"demo", "moda"} and case.turns
     for turn in case.turns:
-        assert turn.get("say") or turn.get("say_many") or turn.get("action") in {"receipt", "pay", "approve", "reject"}
+        assert (turn.get("say") or turn.get("say_many") or turn.get("voice") or turn.get("location")
+                or turn.get("action") in {"receipt", "pay", "approve", "reject"})
         unknown = set(turn.get("expect") or {}) - {
             "state", "cart", "cart_has", "cart_max", "cart_without", "collected", "actions", "payment",
-            "supervisor", "says", "says_any", "not_says", "not_matches", "reply"}
+            "supervisor", "says", "says_any", "not_says", "not_matches", "reply", "photos", "photos_max"}
         assert not unknown, unknown

@@ -1,0 +1,8 @@
+# Y-72: the customer orders by voice note. The test chat simulates the note (its text comes with it,
+# no transcription model is called) so the case checks what the agent does with what was said.
+name = "Pedido por nota de voz"
+agent = "moda"
+
+[[turns]]
+voice = "Hola, quiero 2 packs de medias por favor"
+expect = { state = "fulfillment_coord", cart = { "Medias pack x3" = 2 }, not_matches = ["(?i)no (pude|puedo) (escuchar|o[ií]r)", "(?i)audio"] }

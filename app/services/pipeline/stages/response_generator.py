@@ -591,11 +591,36 @@ CONFIANZA: {context.intent_confidence if context.intent_confidence else 0}
                     "Resume lo que quiere (producto, cantidad y total) y pregúntale si confirma el pedido.\n\n"
                 )
         
+        prompt += self._media_block(context)
+
         prompt += """Genera una respuesta natural y útil para el usuario basándote en toda la información proporcionada.
 NO repitas lo que el usuario dijo, simplemente responde de manera natural y útil."""
         
         return prompt
     
+    @staticmethod
+    def _media_block(context: PipelineContext) -> str:
+        """Voice notes, photos and the location of this turn (Y-72): what happened, so the reply says it right."""
+        text = ""
+        if context.voice_heard:
+            text += ("El cliente te habló por nota de voz (arriba está lo que dijo, transcrito): respóndele normal, "
+                     "por escrito.\n\n")
+        if context.voice_unheard:
+            text += ("Una nota de voz del cliente no se pudo escuchar: dile con amabilidad que no la pudiste oír y "
+                     "pídele que te lo escriba.\n\n")
+        photos = context.photos_sent or []
+        if photos:
+            names = ", ".join(p["name"] for p in photos)
+            text += (f"YA LE ENVIAMOS LAS FOTOS de: {names} (cada foto lleva su nombre y precio). No digas que no "
+                     "puedes enviar fotos ni pegues enlaces: comenta brevemente y pregunta si le gusta o cuántos quiere.\n\n")
+        elif (context.action_result or {}).get("photos") == "none":
+            text += ("El cliente pidió fotos, pero de esos productos no tenemos foto cargada: dilo en una línea, "
+                     "descríbelo con su descripción y ofrece consultarlo con el equipo.\n\n")
+        if context.location:
+            text += ("El cliente compartió su ubicación por WhatsApp: ya la tenemos guardada para la entrega. "
+                     "No le pidas la dirección; puedes pedir una referencia (color de la casa, número).\n\n")
+        return text
+
     @staticmethod
     def _product_block(product: dict, currency: Optional[str]) -> str:
         """One product of PRODUCTOS RELEVANTES: price, stock (only when it is counted), kind and sheet (Y-103)."""
@@ -807,7 +832,7 @@ NO repitas lo que el usuario dijo, simplemente responde de manera natural y úti
                     # Single message - original behavior
                     conversation.add_message(
                         role="user",
-                        content=context.message_body,
+                        content=context.history_body or context.message_body,
                         message_sid=context.message_sid,
                         intent=context.intent.value if context.intent else None,
                         intent_confidence=context.intent_confidence

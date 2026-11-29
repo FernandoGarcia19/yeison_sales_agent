@@ -49,6 +49,7 @@ def test_understood_says_what_the_agent_made_of_the_message():
     assert simulator.understood(context) == {
         "cart_changes": ["Se agregó 1 x Gorra."], "missing_fields": ["Dirección de entrega"], "delivery_method": "delivery",
         "invoice_requested": True, "previous_order_discarded": False, "handoff": False, "missing_product": False,
+        "voice_heard": 0, "voice_unheard": 0, "photos_sent": [], "location_saved": False,
     }
     empty = simulator.understood(SimpleNamespace(action_result=None, cart_contents=None))
     assert empty["cart_changes"] == [] and empty["delivery_method"] is None

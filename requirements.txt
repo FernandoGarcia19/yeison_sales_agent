@@ -1,26 +1,29 @@
 # Web Framework
-fastapi==0.104.1
+fastapi==0.165.0
+# starlette >= 1.1 (Y-98: 14 advisories in 0.27.0)
+starlette==1.10.0
 uvicorn[standard]==0.24.0
 
 # Configuration Management  
-pydantic==2.5.0
-pydantic-settings==2.1.0
+pydantic==2.14.4
+pydantic-settings==2.16.3
 
 # Environment Variables
-python-dotenv==1.0.0
+python-dotenv==1.2.4
 
 # HTTP Client (for future WhatsApp API calls)
 httpx==0.25.2
 
 # Development & Debugging
-python-multipart==0.0.6
+python-multipart==0.0.34
 
 # Basic Logging (structured logging for later)
 structlog==23.2.0
 
-# Security (for future authentication)
-python-jose[cryptography]==3.3.0
+# Security (for future authentication). python-jose was never imported: removed (Y-98)
 passlib[bcrypt]==1.7.4
+# Fernet for the Twilio subaccount tokens (app/core/encryption.py); it used to come with python-jose
+cryptography==50.0.2
 
 # Database
 sqlalchemy==2.0.23
@@ -39,9 +42,9 @@ openai==1.6.1
 # Background Tasks
 celery==5.3.4
 
-langgraph==0.0.51
-langchain==0.1.20
-langchain-openai==0.0.4
+# Only the graph (StateGraph in pipeline/runner.py); it brings langchain-core 1.x and langsmith.
+# langchain and langchain-openai were only used by an unused example node (Y-98).
+langgraph==1.2.24
 
 # Cloud Storage (Cloudflare R2 via S3-compatible API)
 aioboto3==15.5.0

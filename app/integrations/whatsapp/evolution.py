@@ -16,6 +16,10 @@ and broadcast messages and every other event are ignored.
 WhatsApp media URLs are encrypted, so media is referenced as
 "evolution-media://<instance>/<message id>" and downloaded decrypted through
 POST /chat/getBase64FromMediaMessage/<instance>.
+
+Y-72: a voice note (audioMessage) is not a photo: it goes to `voice_notes` (with its length in
+seconds) to be transcribed, never to `media_urls`, where it was taken for a payment receipt. A
+locationMessage becomes the `location` of the message (app/services/location.py).
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ import structlog
 
 from app.core.config import settings
 from app.schemas.webhook import WhatsAppWebhookRequest
+from app.services import location as shared_location
 from app.services.whatsapp_connections import (
     get_whatsapp_connection_for_instance,
     get_whatsapp_connection_for_phone,
@@ -36,7 +41,8 @@ from app.services.whatsapp_connections import (
 logger = structlog.get_logger()
 
 MEDIA_SCHEME = "evolution-media://"
-MEDIA_TYPES = ("imageMessage", "documentMessage", "audioMessage", "videoMessage", "stickerMessage")
+MEDIA_TYPES = ("imageMessage", "documentMessage", "videoMessage", "stickerMessage")
+AUDIO_TYPE = "audioMessage"
 _SKIP_JIDS = ("@g.us", "@broadcast", "@newsletter")
 
 
@@ -154,6 +160,24 @@ def _extract_media_urls(payload: dict[str, Any], instance_name: Optional[str]) -
     return []
 
 
+def _int(value: Any) -> Optional[int]:
+    try:
+        return int(value) if value is not None and str(value).strip() != "" else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _extract_voice_notes(payload: dict[str, Any], instance_name: Optional[str]) -> list[dict[str, Any]]:
+    """The voice note of the message (or an audio file), to transcribe: its reference, length and type."""
+    audio = _message(payload).get(AUDIO_TYPE)
+    message_id = _key(payload).get("id")
+    if not (isinstance(audio, dict) and instance_name and message_id):
+        return []
+    return [{"url": f"{MEDIA_SCHEME}{instance_name}/{message_id}", "seconds": _int(audio.get("seconds")),
+             "bytes": _int(audio.get("fileLength")),
+             "mimetype": str(audio.get("mimetype") or "audio/ogg").split(";")[0].strip()}]
+
+
 def normalize_evolution_webhook_payload(payload: dict[str, Any]) -> WhatsAppWebhookRequest:
     """Normalize an Evolution webhook payload into the internal webhook model.
 
@@ -163,14 +187,18 @@ def normalize_evolution_webhook_payload(payload: dict[str, Any]) -> WhatsAppWebh
     key = _key(payload)
     message_id = key.get("id") or data.get("messageId") or data.get("id") or payload.get("id")
     instance_name = _extract_instance_name(payload)
+    location = shared_location.from_evolution(_message(payload))
+    body = _extract_text(payload) or (shared_location.message_text(location) if location else "")
     return WhatsAppWebhookRequest(
         provider="evolution",
         message_id=str(message_id or ""),
         sender_phone=_extract_sender_phone(payload),
         recipient_phone="",
-        body=_extract_text(payload),
+        body=body,
         profile_name=data.get("pushName") or payload.get("pushName") or payload.get("profileName"),
         media_urls=_extract_media_urls(payload, instance_name),
+        voice_notes=_extract_voice_notes(payload, instance_name),
+        location=location,
         instance_name=instance_name,
         raw_payload=payload,
     )

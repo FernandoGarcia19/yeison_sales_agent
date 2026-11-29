@@ -59,7 +59,16 @@ class PipelineContext(BaseModel):
     message_body: str = Field(..., description="Message text content")
     profile_name: Optional[str] = Field(None, description="WhatsApp profile name")
     media_urls: List[str] = Field(default_factory=list, description="Media URLs if any")
-    
+    # Voice notes (Y-72): transcribed by TranscriptionStage into the «⟦voz:N⟧» slots of the text, then emptied
+    voice_notes: List[Dict[str, Any]] = Field(default_factory=list, description="Voice notes still to transcribe")
+    voice_heard: int = Field(default=0, description="Voice notes of this turn turned into text")
+    voice_unheard: int = Field(default=0, description="Voice notes that could not be transcribed")
+    history_body: Optional[str] = Field(None, description="The message as the history keeps it (🎤 before a voice note)")
+    # A location the customer shared (Y-72): saved as the delivery address in the checkout
+    location: Optional[Dict[str, Any]] = Field(None, description="Shared location with its Google Maps link")
+    # Product photos the agent sent this turn (Y-72), for the reply prompt
+    photos_sent: List[Dict[str, Any]] = Field(default_factory=list, description="Product photos sent this turn")
+
     # Batch processing fields
     is_batch: bool = Field(default=False, description="Whether this is a batched message set")
     batch_messages: Optional[List[Dict[str, Any]]] = Field(

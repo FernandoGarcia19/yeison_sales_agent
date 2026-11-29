@@ -55,6 +55,8 @@ def catalogue_item(product: Any) -> Dict[str, Any]:
     }
     if getattr(product, "duration_minutes", None):
         item["duration_minutes"] = product.duration_minutes
+    if getattr(product, "image", None):
+        item["image"] = product.image  # R2 key of its photo (Y-72), sent by app/services/product_photos.py
     if details["fields"] or details["faq"]:
         item["details"] = details
     return item

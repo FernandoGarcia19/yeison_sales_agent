@@ -35,6 +35,12 @@ MODALITY_FIELD = "Modalidad del servicio (en el local, a domicilio o virtual)"
 PREFERRED_TIME_FIELD = "Día y hora que prefiere"
 _DELIVERY_FIELD = re.compile(r"direcci|entrega|env[ií]o|retiro|domicilio", re.I)
 _NAME_FIELD = re.compile(r"nombre", re.I)
+_ADDRESS_FIELD = re.compile(r"direcci|ubicaci|domicilio", re.I)
+
+
+def is_address_field(field: str) -> bool:
+    """A checkout field a shared location answers (Y-72): «Dirección de entrega», «Ubicación»…"""
+    return field not in (METHOD_FIELD, MODALITY_FIELD) and bool(_ADDRESS_FIELD.search(field or ""))
 
 _PICKUP_WORDS = re.compile(r"\b(retir\w*|recog\w*|recoj\w*|paso a|pasare|paso por|voy a la tienda|en tienda|en la tienda|en el local)\b")
 _DELIVERY_WORDS = re.compile(r"\b(envi\w*|deliver\w*|delivery|domicilio|a mi casa|mandar\w*|mandame\w*|traer\w*|traigan|lleven|llevar\w*)\b")

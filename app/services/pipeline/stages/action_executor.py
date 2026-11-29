@@ -18,6 +18,8 @@ from app.core import simulation
 from app.core.config import settings
 from app.core.money import money
 from app.services import bank_qr, cart, delivery, handoff, invoice_request, llm_usage, purchase_confirmation
+from app.services import location as shared_location
+from app.services import product_photos
 from app.services.pipeline.llm_models import model_for, request_options
 from app.services.customers import ensure_customer
 
@@ -90,6 +92,7 @@ class ActionExecutorStage(BasePipelineStage):
 
         await self._note_invoice_request(context)
         self._note_delivery_method(context)
+        self._note_location(context)
 
         # Changes to the cart before paying: add, change, remove or cancel (Y-56)
         if (
@@ -180,7 +183,9 @@ class ActionExecutorStage(BasePipelineStage):
         
         else:
             await self._handle_general_question(context)
-        
+
+        await self._maybe_send_photos(context)
+
         if stale_cart:
             context.action_result = {**(context.action_result or {}), "previous_order_discarded": True}
 
@@ -201,6 +206,45 @@ class ActionExecutorStage(BasePipelineStage):
         options = (context.agent_config or {}).get("delivery") or delivery.from_operations(None)
         if method and method in delivery.methods(options):
             context.cart_contents["delivery_method"] = method
+
+    def _note_location(self, context: PipelineContext) -> None:
+        """A shared location (Y-72) is kept for the delivery and means «send it to me», if the shop delivers."""
+        if not context.location:
+            return
+        context.cart_contents[shared_location.CART_KEY] = context.location
+        if context.current_state not in (None, ConversationState.BROWSING, *CART_STATES):
+            return
+        if delivery.only_services(context.cart_contents) or context.cart_contents.get("delivery_method"):
+            return
+        options = (context.agent_config or {}).get("delivery") or delivery.from_operations(None)
+        if delivery.DELIVERY in delivery.methods(options):
+            context.cart_contents["delivery_method"] = delivery.DELIVERY
+
+    def _fill_address_from_location(self, context: PipelineContext, required_fields: List[str]) -> None:
+        """The delivery address the checkout asks for, from the location the customer shared (Y-72)."""
+        shared = context.cart_contents.get(shared_location.CART_KEY)
+        if not shared:
+            return
+        for field in required_fields:
+            if delivery.is_address_field(field) and not context.checkout_data.get(field):
+                context.checkout_data[field] = shared_location.address_value(shared)
+                context.cart_contents["checkout_data"] = context.checkout_data
+                self.log_info("address_from_shared_location", field=field)
+
+    async def _maybe_send_photos(self, context: PipelineContext) -> None:
+        """«Mándame foto de la polera negra»: up to 3 photos of the products asked for, before the reply (Y-72)."""
+        if not product_photos.asks_for_photos(context.message_body) or context.action_type in (
+            "payment_proof_received", "handoff",
+        ):
+            return
+        candidates = product_photos.with_photo(context.relevant_products, context.tenant_id)
+        if not candidates:
+            context.action_result = {**(context.action_result or {}), "photos": "none"}
+            return
+        chosen = await product_photos.choose(context, candidates, self._get_client())
+        context.photos_sent = await product_photos.send(context, chosen, self._currency(context))
+        context.action_result = {**(context.action_result or {}),
+                                 "photos": [p["name"] for p in context.photos_sent] or "none"}
 
     def _cart_is_stale(self, context: PipelineContext) -> bool:
         settings_ = (context.agent_config or {}).get("conversation_settings") or {}
@@ -298,6 +342,7 @@ class ActionExecutorStage(BasePipelineStage):
 
         # Gate: all checkout data must be collected before payment
         required_fields = self._get_checkout_requirements(context)
+        self._fill_address_from_location(context, required_fields)
         missing_fields = [f for f in required_fields if not context.checkout_data.get(f)]
         if missing_fields:
             context.current_state = ConversationState.FULFILLMENT_COORD
@@ -954,6 +999,7 @@ class ActionExecutorStage(BasePipelineStage):
     async def _handle_checkout_collection(self, context: PipelineContext) -> None:
         """Extract any provided checkout fields and decide next step."""
         required_fields = self._get_checkout_requirements(context)
+        self._fill_address_from_location(context, required_fields)
 
         extracted = await self._extract_checkout_fields(
             context.message_body, required_fields, context.checkout_data, context=context
@@ -986,6 +1032,7 @@ class ActionExecutorStage(BasePipelineStage):
             context.checkout_data[delivery.METHOD_FIELD] = delivery.method_label(context.cart_contents["delivery_method"])
             context.cart_contents["checkout_data"] = context.checkout_data
         required_fields = self._get_checkout_requirements(context)
+        self._fill_address_from_location(context, required_fields)
 
         missing_fields = [f for f in required_fields if not context.checkout_data.get(f)]
 

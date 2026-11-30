@@ -247,10 +247,10 @@ Responde con el JSON de clasificación."""
                 error=str(e),
                 response_text=result_text if 'result_text' in locals() else "N/A"
             )
-            raise ClassificationError(f"Failed to parse AI response: {e}")
+            raise ClassificationError(f"Failed to parse AI response: {e}", stage="classification")
         except Exception as e:
             self.log_error(
                 "ai_classification_error",
                 error=str(e)
             )
-            raise ClassificationError(f"AI classification failed: {e}")
+            raise ClassificationError(f"AI classification failed: {e}", stage="classification")

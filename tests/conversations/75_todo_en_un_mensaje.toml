@@ -1,0 +1,6 @@
+name = "Todo en un mensaje: producto, nombre, dirección y teléfono"
+agent = "moda"
+
+[[turns]]
+say = "Quiero 1 jean mom fit para envío a la Calle Sagárnaga 450, a nombre de Ana Pérez, mi celular es 71234567"
+expect = { cart = { "Jean mom fit" = 1 }, collected = ["Nombre completo"] }

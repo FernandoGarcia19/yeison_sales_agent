@@ -51,3 +51,30 @@ def test_no_product_named_gives_a_sample():
 def test_accents_and_plurals():
     assert catalog_search.words("Galletas, PANTALONES y jarabes") == {"gallet", "pantalon", "jarab"}
     assert catalog_search.words("tejido") == catalog_search.words("Tejidas")
+
+
+SHOP = [
+    {"id": 1, "name": "Medias pack x3", "price": "35.00", "quantity": 9, "description": "Algodón"},
+    {"id": 2, "name": "Gorra bordada", "price": "60.00", "quantity": 9, "description": "Visera curva"},
+    {"id": 3, "name": "Polera oversize", "price": "85.00", "quantity": 9, "description": "Algodón"},
+    {"id": 4, "name": "Asesoría de estilo", "price": "150.00", "quantity": None, "description": "60 minutos"},
+    {"id": 5, "name": "Chompa de alpaca", "price": "320.00", "quantity": 9, "description": "Tejida"},
+    {"id": 6, "name": "Zapatilla urbana", "price": "380.00", "quantity": 9, "description": "Cuero"},
+]
+
+
+def test_a_budget_is_read_only_when_the_message_talks_about_money():
+    assert catalog_search.budget("Tengo 150 Bs, ¿qué me puedo llevar?") == 150
+    assert catalog_search.budget("mi presupuesto es de 300") == 300
+    assert catalog_search.budget("hasta 200 bolivianos") == 200
+    assert catalog_search.budget("quiero 2 gorras") is None
+    assert catalog_search.budget("tengo 3 hijos") is None
+
+
+def test_with_a_budget_only_what_fits_dearest_first():
+    fits = names(catalog_search.rank(SHOP, "Tengo 150 Bs, ¿qué me puedo llevar?"))
+    assert fits == ["Asesoría de estilo", "Polera oversize", "Gorra bordada", "Medias pack x3"]
+    # the amount is not a product word, and what the customer names still comes first
+    assert names(catalog_search.rank(SHOP, "tengo 100 bs, ¿alguna gorra?"))[0] == "Gorra bordada"
+    # the products the conversation names (not a catalogue question) also respect the budget
+    assert "Chompa de alpaca" not in names(catalog_search.named(SHOP, "con 90 bs qué me alcanza"))

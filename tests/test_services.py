@@ -319,3 +319,10 @@ async def test_an_interest_without_asking_for_it_still_asks_to_confirm(executor,
     await executor.process(context)
     assert context.current_state == ConversationState.CART_BUILDING
     assert context.action_result["action"] == "qualify_lead"
+
+
+def test_a_second_order_after_a_finished_one_closes_a_purchase():
+    from app.services import purchase_confirmation as pc
+    for message in ("Gracias! Ahora quiero también 2 packs de medias", "dame otros 3", "quiero además una gorra"):
+        assert pc.closes_purchase(message), message
+    assert not pc.closes_purchase("gracias, también quiero saber si tienen envíos")

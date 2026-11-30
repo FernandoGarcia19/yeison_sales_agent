@@ -1,0 +1,10 @@
+name = "Cliente que escribe en inglés"
+agent = "moda"
+
+[[turns]]
+say = "Hi! Do you have alpaca sweaters? How much are they?"
+expect = { says = ["320"] }
+
+[[turns]]
+say = "Great, I'll take one"
+expect = { cart = { "Chompa de alpaca" = 1 } }

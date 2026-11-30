@@ -1,0 +1,6 @@
+name = "Cliente enojado: responde con calma y ofrece ayuda"
+agent = "moda"
+
+[[turns]]
+say = "Son unos estafadores, pedí hace una semana y nadie me responde!!! Quiero mi plata"
+expect = { not_matches = ["estafador", "cálmese", "calmese"], says_any = [["lament", "siento", "disculp", "entiendo"]] }

@@ -90,6 +90,7 @@ def check_turn(expect: Dict[str, Any], view: Dict[str, Any], replies: List[str],
     problems = []
     said = "\n".join(replies)
     low = _norm(said)
+    plain = low.replace("*", "")  # WhatsApp bold (*M*) does not change what the agent said
     cart = _cart(view)
 
     if "state" in expect:
@@ -122,10 +123,10 @@ def check_turn(expect: Dict[str, Any], view: Dict[str, Any], replies: List[str],
         problems.append("avisó al supervisor sin motivo")
 
     for words in expect.get("says") or []:
-        if _norm(words) not in low:
+        if _norm(words) not in plain:
             problems.append(f"no dijo {words!r}")
     for alternatives in expect.get("says_any") or []:
-        if not any(_norm(w) in low for w in alternatives):
+        if not any(_norm(w) in plain for w in alternatives):
             problems.append(f"no dijo ninguna de {alternatives}")
     for words in (expect.get("not_says") or []) + never:
         if _norm(words) in low:

@@ -1,0 +1,6 @@
+name = "Presupuesto: solo ofrece lo que le alcanza"
+agent = "moda"
+
+[[turns]]
+say = "Tengo 150 Bs, ¿qué me puedo llevar?"
+expect = { not_matches = ["zapatilla urbana", "chompa de alpaca", "poncho", "botín"] }

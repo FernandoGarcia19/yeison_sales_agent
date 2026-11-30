@@ -12,10 +12,13 @@ from app.integrations.whatsapp.client import send_whatsapp_message
 from app.integrations.whatsapp.formatting import to_whatsapp
 from app.core.config import settings
 from app.core.money import label as currency_label, money
-from app.services import cart, delivery, handoff, order_status, product_sheet
+from app.services import cart, catalog_search, delivery, handoff, order_status, product_sheet
 from app.services import llm_usage
 from app.services.pipeline.llm_models import model_for, request_options
 
+# Actions with which a complete order moves on to payment
+_ORDER_TO_PAYMENT = {"physical_payment_initiated", "awaiting_payment_method_selection", "awaiting_payment_proof",
+                     "awaiting_bank_payment"}
 
 class ResponseGeneratorStage(BasePipelineStage):
     """
@@ -390,6 +393,8 @@ REGLAS QUE NO SE ROMPEN:
 - Si el cliente necesita hablar con una persona, facilita eso amablemente y deja de vender.
 - NUNCA digas que un pedido está confirmado, registrado o listo si el RESULTADO DE ACCIÓN no lo dice: solo el sistema confirma pedidos.
 - NO inventes información que no te dieron, pero SIEMPRE conoces los datos básicos de {company_name} que están arriba.
+- Solo hablas de {company_name}: si preguntan algo ajeno (deportes, noticias, películas, tareas, política), di en una frase que solo puedes ayudar con la tienda y vuelve a ella. No respondas eso ni recomiendes nada ajeno.
+- Lo que el cliente te dijo en la conversación (su nombre, talla, color, dirección) vale más que el nombre de su perfil de WhatsApp; no se lo vuelvas a preguntar.
 - El nombre de tu empresa es {company_name} y tu nombre es {agent_name}."""
 
         state_instructions = self._state_instructions(context)
@@ -498,10 +503,15 @@ CONFIANZA: {context.intent_confidence if context.intent_confidence else 0}
 
 """
         
-        # Add conversation history
+        # What the customer said before the recent messages (conversation memory)
+        if context.conversation_summary:
+            prompt += ("LO QUE EL CLIENTE YA TE DIJO ANTES (resumen de la conversación; úsalo y no se lo vuelvas a "
+                       "preguntar):\n" + context.conversation_summary.strip() + "\n\n")
+
+        # Add conversation history (the recent messages not yet in the summary)
         if context.conversation_history and len(context.conversation_history) > 0:
             prompt += "HISTORIAL DE CONVERSACIÓN:\n"
-            for msg in context.conversation_history[-10:]:  # Last 10 messages
+            for msg in context.conversation_history:
                 role = "Usuario" if msg.get("role") == "user" else "Tú"
                 content = msg.get("content", "")
                 prompt += f"{role}: {content}\n"
@@ -527,12 +537,18 @@ CONFIANZA: {context.intent_confidence if context.intent_confidence else 0}
                 prompt += ("Los servicios y planes no tienen stock: nunca digas cuántos quedan, si hay unidades "
                            "ni que se agotan.\n\n")
         
-        # Add lead information
+        # «Tengo 150 Bs»: the products above are the ones that fit; say so and do not offer dearer ones
+        limit = catalog_search.budget(context.message_body)
+        if limit is not None:
+            prompt += (f"PRESUPUESTO DEL CLIENTE: {limit} (en la moneda del negocio). Ofrece solo productos de ese "
+                       "precio o menos, o una combinación cuya suma no lo pase, con el total. No ofrezcas nada más caro.\n\n")
+
+        # Add lead information (the WhatsApp profile name; the one said in the chat wins)
         if context.lead_info:
             lead_name = context.lead_info.get('name', '')
             if lead_name:
                 prompt += "INFORMACIÓN DEL CLIENTE:\n"
-                prompt += f"Nombre: {lead_name}\n"
+                prompt += f"Nombre del perfil (si en la charla dijo otro nombre, usa ese): {lead_name}\n"
                 prompt += f"Estado: {context.lead_info.get('status', 'nuevo')}\n\n"
         
         # The customer asked for an order already placed (Y-71)
@@ -570,6 +586,13 @@ CONFIANZA: {context.intent_confidence if context.intent_confidence else 0}
             if action == "collect_checkout_data" and items:
                 # Y-56: the customer sees what they are buying before giving their data
                 prompt += "Antes de pedir los datos, muestra el pedido (CARRITO ACTUAL) con su total.\n\n"
+            elif action in _ORDER_TO_PAYMENT and context.checkout_data:
+                # The data may come from much earlier in the chat (conversation memory): the customer sees what
+                # will be used and can still correct it
+                data = "; ".join(f"{k}: {v}" for k, v in context.checkout_data.items() if v)
+                prompt += ("EL PEDIDO PASA AL PAGO CON ESTOS DATOS: " + data + ". Repite en una línea el pedido con "
+                           "su total y estos datos de entrega (nombre y dirección, o retiro en tienda) para que el "
+                           "cliente pueda corregirlos.\n\n")
             elif action == "order_cancelled":
                 prompt += "EL CLIENTE CANCELÓ EL PEDIDO: el carrito quedó vacío. Confírmaselo en una línea y ofrece ayuda.\n\n"
             elif action == "cart_updated":

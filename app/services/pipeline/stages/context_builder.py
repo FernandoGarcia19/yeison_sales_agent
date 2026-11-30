@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.schemas.pipeline import ConversationState, PipelineContext
 from app.services.pipeline.base import BasePipelineStage
-from app.services import catalog_search, delivery, order_status, purchase_confirmation
+from app.services import catalog_search, conversation_memory, delivery, order_status, purchase_confirmation
 from app.models import SalesConversation, InventoryTenant, Lead, AgentInstance, ConfigurationTenant, Tenant
 from app.models.inventory import sellable
 from app.core.database import get_session_factory
@@ -16,7 +16,6 @@ from app.core.money import normalize as normalize_currency
 from app.core.redis_client import (
     cache_get,
     cache_set,
-    build_conversation_cache_key,
     build_inventory_cache_key,
     build_agent_cache_key,
 )
@@ -83,20 +82,11 @@ class ContextBuilderStage(BasePipelineStage):
                 # Cache agent config for 1 hour (config doesn't change frequently)
                 await cache_set(agent_cache_key, context.agent_config, ttl=3600)
             
-            # Load conversation history (with tenant-scoped caching)
-            cache_key = build_conversation_cache_key(context.tenant_id, context.conversation_id)
-            cached_history = await cache_get(cache_key)
-            
-            if cached_history:
-                context.conversation_history = cached_history
-                self.log_info("conversation_history_from_cache", conversation_id=context.conversation_id)
-            else:
-                context.conversation_history = await self._load_conversation_history(
-                    db,
-                    context.conversation_id
-                )
-                # Cache for 5 minutes (conversation data changes frequently)
-                await cache_set(cache_key, context.conversation_history, ttl=300)
+            # Conversation memory: the recent messages word for word and a summary of the rest. The old
+            # 5-minute history cache was dropped every turn by the reply anyway, so it is read from the database.
+            all_messages = await self._load_all_messages(db, context.conversation_id)
+            context.conversation_history, context.conversation_summary = await conversation_memory.prepare(
+                context, all_messages)
             
             # For batched messages, combine all message bodies for better context
             if context.is_batch and context.batch_messages:
@@ -446,26 +436,14 @@ class ContextBuilderStage(BasePipelineStage):
             else:
                 base[key] = value
     
-    async def _load_conversation_history(
-        self,
-        db: AsyncSession,
-        conversation_id: int,
-        limit: int = 10
-    ) -> list[dict]:
-        """Load recent conversation messages."""
-        
-        stmt = select(SalesConversation).where(
-            SalesConversation.id == conversation_id
-        )
-        
-        result = await db.execute(stmt)
-        conversation = result.scalar_one_or_none()
-        
-        if not conversation or not conversation.messages:
+    async def _load_all_messages(self, db: AsyncSession, conversation_id: int) -> list[dict]:
+        """Every message of the conversation (the memory decides what the prompts see)."""
+        if not conversation_id:
             return []
-        
-        # Return last N messages
-        return conversation.get_conversation_history(limit)
+        messages = (await db.execute(
+            select(SalesConversation.messages).where(SalesConversation.id == conversation_id)
+        )).scalar_one_or_none()
+        return list(messages or [])
     
     async def _load_catalogue(
         self,

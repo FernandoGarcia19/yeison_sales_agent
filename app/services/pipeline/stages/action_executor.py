@@ -340,36 +340,14 @@ class ActionExecutorStage(BasePipelineStage):
             }
             return
 
-        # Gate: all checkout data must be collected before payment
-        required_fields = self._get_checkout_requirements(context)
-        self._fill_address_from_location(context, required_fields)
-        missing_fields = [f for f in required_fields if not context.checkout_data.get(f)]
-        if missing_fields:
-            context.current_state = ConversationState.FULFILLMENT_COORD
-            context.action_type = "collect_checkout_data"
-            context.action_result = {
-                "action": "collect_checkout_data",
-                "required_fields": required_fields,
-                "missing_fields": missing_fields,
-                "collected": context.checkout_data,
-                "cart": cart.summary(context.cart_contents["items"], self._currency(context)),
-                "cart_changes": cart.describe_changes(changes),
-            }
-            return
-
-        # Purchase is confirmed and checkout complete — check available payment methods
-        payment_methods = await self._get_payment_methods_enabled(context)
-        qr_enabled = payment_methods["qr"]
-        physical_enabled = payment_methods["physical"]
-
-        if qr_enabled and physical_enabled:
-            context.current_state = ConversationState.AWAITING_PAYMENT_METHOD
-            context.action_type = "awaiting_payment_method_selection"
-            context.action_result = {"action": "awaiting_payment_method_selection"}
-        elif qr_enabled:
-            await self._handle_qr_payment_flow(context)
-        else:
-            await self._handle_physical_payment_flow(context)
+        # Gate: all checkout data must be collected before payment. The same message, or what the customer said
+        # earlier in the conversation, may already bring it («quiero 1 jean, envío a la Sagárnaga 450, a nombre de
+        # Ana»): it is read now, not after asking for it again. Then the payment step follows as usual.
+        context.current_state = ConversationState.FULFILLMENT_COORD
+        await self._handle_checkout_collection(context)
+        if context.action_type == "collect_checkout_data" and context.action_result is not None:
+            context.action_result["cart"] = cart.summary(context.cart_contents["items"], self._currency(context))
+            context.action_result["cart_changes"] = cart.describe_changes(changes)
     
     async def _is_purchase_confirmed(self, context: PipelineContext) -> bool:
         """
@@ -791,11 +769,27 @@ class ActionExecutorStage(BasePipelineStage):
             return {}
 
         fields_str = ", ".join(f'"{f}"' for f in missing)
+        # What the customer said earlier in the conversation (their name, address...), so it is not asked twice
+        earlier = ""
+        if context is not None:
+            summary = (getattr(context, "conversation_summary", "") or "").strip()
+            said = [str(m.get("content") or "") for m in (context.conversation_history or [])
+                    if m.get("role") == "user"][-8:]
+            if summary or said:
+                earlier = (
+                    "Earlier in the same conversation the customer said (use a value from here only if the latest "
+                    "message does not give it and the customer stated it about THIS order, e.g. their own name or "
+                    "where to send it):\n"
+                    + (f"Summary: {summary}\n" if summary else "")
+                    + "".join(f'- "{line[:300]}"\n' for line in said)
+                    + "\n"
+                )
         prompt = (
-            f'Extract from the user\'s message the following information if explicitly provided: {fields_str}.\n'
+            f'Extract the following information if the customer explicitly provided it: {fields_str}.\n'
             f'Return a JSON object using the exact field names as keys, containing only fields clearly mentioned.\n'
-            f'If a field was not mentioned, omit it.\n\n'
-            f'User message: "{message}"\n\n'
+            f'If a field was not mentioned, omit it. Never guess or fill a field with a placeholder.\n\n'
+            + earlier
+            + f'Latest customer message: "{message}"\n\n'
             f'Return only valid JSON.'
         )
 

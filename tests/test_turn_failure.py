@@ -240,3 +240,72 @@ async def test_forward_posts_with_the_internal_key_and_never_raises(monkeypatch)
 
     monkeypatch.setattr(settings, "backend_api_key", None)
     assert await connection_updates.forward("yeison-12-ab12", "open") is False and len(seen) == 2
+
+
+# --- the model is down (2026-11-30: OpenAI ran out of credits) ---------------------------------
+
+class _NoCredits:
+    """An OpenAI client whose every call fails like it did that day."""
+
+    def __init__(self):
+        self.chat = self
+        self.completions = self
+
+    async def create(self, **kwargs):
+        raise RuntimeError("Error code: 429 - You have no credits remaining")
+
+
+def _turn(action_type=None):
+    from app.schemas.pipeline import IntentType, PipelineContext
+
+    context = PipelineContext(message_sid="m1", sender_phone=CUSTOMER, recipient_phone=AGENT,
+                              message_body="¿Qué gorras tienen?", conversation_history=[],
+                              agent_config={"tenant_info": {"currency": "BOB"}})
+    context.intent, context.action_type = IntentType.PRODUCT_INQUIRY, action_type
+    return context
+
+
+@pytest.fixture
+def no_model(monkeypatch):
+    from app.services.pipeline.stages import response_generator
+
+    sent = []
+
+    async def send_whatsapp(to, body, from_number, media_url=None):
+        sent.append(body)
+        return "wamid.1"
+
+    monkeypatch.setattr(response_generator, "send_whatsapp_message", send_whatsapp)
+    stage = response_generator.ResponseGeneratorStage()
+    stage._client = _NoCredits()
+    return stage, sent
+
+
+async def test_without_the_model_the_agent_does_not_invent_a_generic_reply(no_model):
+    # It used to answer «Interesante. Déjame ayudarte con eso. ¿Podrías darme más detalles?» to everything
+    from app.services.pipeline.base import PipelineStageError
+
+    stage, sent = no_model
+    with pytest.raises(PipelineStageError) as failure:
+        await stage.process(_turn())
+    assert failure.value.stage == "response"
+    assert sent == []  # the turn fails, and turn_failure tells the customer and the supervisor
+
+
+async def test_without_the_model_a_payment_step_that_happened_is_still_said(no_model):
+    stage, sent = no_model
+    context = await stage.process(_turn("awaiting_payment_method_selection"))
+    assert sent and "QR" in sent[0] and context.response_text == sent[0]
+
+
+async def test_a_classification_failure_is_reported_not_broken():
+    # «PipelineStageError.__init__() missing 1 required positional argument: 'stage'» hid the real error
+    from app.services.pipeline.base import ClassificationError
+    from app.services.pipeline.stages.classifier import ClassificationStage
+
+    stage = ClassificationStage()
+    stage._client = _NoCredits()
+    with pytest.raises(ClassificationError) as failure:
+        await stage._classify_intent_ai("hola", [], context=_turn())
+    assert failure.value.stage == "classification" and "no credits" in str(failure.value)
+    assert ClassificationError("sin etapa").stage == "pipeline"

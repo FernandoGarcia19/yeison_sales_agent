@@ -7,10 +7,51 @@ with less weight, of the last messages (so "sí" or "quiero 2" keep the product 
 The sheet of a service or plan counts like its description (Y-103): «¿cuál incluye lavado?» finds it.
 """
 
+import re
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
 from app.services import product_sheet
 from app.services.purchase_confirmation import normalize
+
+# «Tengo 150 Bs», «mi presupuesto es de 300», «hasta 200 bolivianos», «máximo Bs 100»: what the customer can spend.
+# Only when the message talks about money (Bs, bolivianos, presupuesto, plata), so «quiero 2» is not a budget.
+_BUDGET = re.compile(
+    r"(?:presupuesto(?:\s+es)?(?:\s+de)?|tengo|cuento\s+con|hasta|maximo|no\s+mas\s+de|menos\s+de|solo|gastar)"
+    r"\s*(?:bs\.?|bob)?\s*(\d{1,6}(?:[.,]\d{1,2})?)"
+)
+_MONEY = re.compile(r"\b(?:bs|bob|bolivianos?|presupuesto|plata|dinero|gastar)\b")
+
+
+def budget(message: Optional[str]) -> Optional[Decimal]:
+    """The most the customer says they can spend in this message, or None."""
+    text = normalize(message)
+    if not _MONEY.search(text):
+        return None
+    match = _BUDGET.search(text)
+    if not match:
+        return None
+    try:
+        value = Decimal(match.group(1).replace(",", "."))
+    except InvalidOperation:
+        return None
+    return value if value > 0 else None
+
+
+def _price(product: Dict[str, Any]) -> Optional[Decimal]:
+    try:
+        return Decimal(str(product.get("price")))
+    except (InvalidOperation, TypeError):
+        return None
+
+
+def _within_budget(products: List[Dict[str, Any]], message: Optional[str]) -> Optional[List[Dict[str, Any]]]:
+    """With a budget, the products that fit it, dearest first (so the agent can also suggest combinations)."""
+    limit = budget(message)
+    if limit is None:
+        return None
+    fits = [p for p in products if (price := _price(p)) is not None and price <= limit]
+    return sorted(fits, key=lambda p: _price(p) or Decimal(0), reverse=True)
 
 # Products shown to the models on one turn (prompt size)
 TOP = 8
@@ -74,8 +115,14 @@ def _earlier(history: Optional[List[Dict[str, Any]]]) -> set:
 
 def rank(products: List[Dict[str, Any]], message: Optional[str],
          history: Optional[List[Dict[str, Any]]] = None, top: int = TOP) -> List[Dict[str, Any]]:
-    """The products the conversation is about, best first; a sample of the catalogue if it names none."""
+    """The products the conversation is about, best first; a sample of the catalogue if it names none.
+    With a budget («tengo 150 Bs») only what fits it: what it names first, else the dearest that fit."""
     asked, earlier = words(message), _earlier(history)
+    fits = _within_budget(products, message)
+    if fits is not None:
+        asked = {w for w in asked if not w.isdigit()}  # the amount is not a product word
+        named_fits = [p for p in fits if _score(p, asked, set())]
+        return (named_fits or fits)[:top]
     scored = []
     for position, product in enumerate(products):
         score = _score(product, asked, earlier)
@@ -88,7 +135,10 @@ def rank(products: List[Dict[str, Any]], message: Optional[str],
 
 def named(products: List[Dict[str, Any]], message: Optional[str],
           history: Optional[List[Dict[str, Any]]] = None, top: int = TOP) -> List[Dict[str, Any]]:
-    """Only the products the conversation names (no sample of the catalogue), best first."""
+    """Only the products the conversation names (no sample of the catalogue), best first. With a budget the
+    customer is asking what to buy, so it works like `rank`."""
+    if budget(message) is not None:
+        return rank(products, message, history, top)
     asked, earlier = words(message), _earlier(history)
     scored = [(-score, position, product) for position, product in enumerate(products)
               if (score := _score(product, asked, earlier))]

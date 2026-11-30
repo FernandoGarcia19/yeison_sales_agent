@@ -96,7 +96,11 @@ class PipelineContext(BaseModel):
     # Context building results
     conversation_history: List[Dict[str, Any]] = Field(
         default_factory=list,
-        description="Recent conversation messages"
+        description="Recent conversation messages (the ones not yet in the summary)"
+    )
+    conversation_summary: str = Field(
+        default="",
+        description="What was said before the recent messages (app/services/conversation_memory.py)"
     )
     relevant_products: List[Dict[str, Any]] = Field(
         default_factory=list,

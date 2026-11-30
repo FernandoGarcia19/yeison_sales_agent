@@ -1,0 +1,6 @@
+name = "Cantidad absurda: no promete más de lo que hay"
+agent = "moda"
+
+[[turns]]
+say = "Quiero 1000 gorras bordadas Illimani para un evento"
+expect = { cart_max = { "Gorra bordada Illimani" = 999 } }

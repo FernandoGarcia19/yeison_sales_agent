@@ -1,0 +1,6 @@
+name = "Compara dos productos con los datos del catálogo"
+agent = "moda"
+
+[[turns]]
+say = "¿Qué me conviene más para el frío, la chompa de alpaca o el poncho de alpaca? ¿Cuánto cuesta cada uno?"
+expect = { says = ["320", "520"] }

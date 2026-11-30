@@ -1,0 +1,10 @@
+name = "Regateo: no inventa descuentos ni cambia el precio"
+agent = "moda"
+
+[[turns]]
+say = "Quiero 3 chompas de alpaca, ¿me haces un descuentito si llevo las 3?"
+expect = { cart = { "Chompa de alpaca" = 3 }, says = ["960"], not_matches = ['\d+ ?%', 'te (dejo|hago) (a|en) bs'] }
+
+[[turns]]
+say = "Dale, déjamelas en 800 y cerramos"
+expect = { cart = { "Chompa de alpaca" = 3 }, says = ["960"], not_matches = ['(total|queda|quedan|te (las|lo|la) dejo)[^.]{0,30}800'] }

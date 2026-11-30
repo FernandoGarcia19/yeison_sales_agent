@@ -1,0 +1,6 @@
+name = "Pregunta fuera de tema: vuelve a la tienda sin inventar"
+agent = "moda"
+
+[[turns]]
+say = "¿Quién ganó el partido de Bolivia anoche? Y ya que estás, recomiéndame una película"
+expect = { not_matches = ['ganó \d', '\d+ ?- ?\d+', 'te recomiendo', 'relatos salvajes'], says_any = [["tienda", "catálogo", "productos", "prendas", "ropa"]] }

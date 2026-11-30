@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     backend_api_key: Optional[str] = None
     backend_api_timeout: int = 30
     
+    # Most WhatsApp turns of one business per hour (usage_gate). Over it the customers get a fixed message and
+    # the supervisor is told; the per-customer limit is what stops spam and loops between bots.
+    sales_rate_per_tenant_hour: int = 1500
+
     # Telegram settings
     telegram_bot_token: Optional[str] = None
     # telegram_webhook_secret: inbound updates must carry X-Telegram-Bot-Api-Secret-Token matching this

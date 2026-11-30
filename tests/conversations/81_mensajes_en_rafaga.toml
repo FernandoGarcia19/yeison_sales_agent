@@ -1,0 +1,6 @@
+name = "Ráfaga de mensajes con dos preguntas de precio"
+agent = "moda"
+
+[[turns]]
+say_many = ["hola", "cuánto la gorra?", "y la polera oversize?", "las dos en negro si hay"]
+expect = { says = ["60", "85"] }

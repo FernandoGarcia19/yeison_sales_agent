@@ -1,0 +1,31 @@
+# The delivery address comes early; after many turns of browsing the order must still go to it.
+name = "Memoria larga: la dirección que dio al principio llega al pedido"
+agent = "moda"
+
+[[turns]]
+say = "Hola! Soy Jorge Quispe y vivo en la Av. Arce 2050, Sopocachi. Quiero ver qué tienen"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Qué gorras tienen?"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Y bolsos?"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Las medias de qué son?"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Tienen zapatillas?"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Hasta qué hora atienden?"
+expect = { reply = true }
+
+[[turns]]
+say = "Listo, quiero 1 gorra bordada Illimani con envío a mi casa, la dirección que te di"
+expect = { cart = { "Gorra bordada Illimani" = 1 }, says_any = [["arce"]] }

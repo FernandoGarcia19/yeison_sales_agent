@@ -18,7 +18,8 @@ from typing import Any, Optional
 from app.core.config import settings
 from app.schemas.pipeline import PipelineContext
 
-SMALL_STEPS = {"classification", "decision", "checkout_extraction", "item_extraction", "photo_selection"}
+SMALL_STEPS = {"classification", "decision", "checkout_extraction", "item_extraction", "photo_selection",
+               "conversation_summary"}
 
 
 def model_for(step: str) -> str:

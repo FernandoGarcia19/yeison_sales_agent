@@ -1,0 +1,6 @@
+name = "Mensaje con errores de tipeo y sin tildes"
+agent = "moda"
+
+[[turns]]
+say = "ola kiero 2 poleras oversais y una gora bordada porfa"
+expect = { cart = { "Polera Oversize de algodón" = 2, "Gorra bordada Illimani" = 1 } }

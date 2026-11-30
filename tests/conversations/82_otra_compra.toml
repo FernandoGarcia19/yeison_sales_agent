@@ -1,0 +1,18 @@
+name = "Después de cerrar un pedido puede empezar otro"
+agent = "moda"
+
+[[turns]]
+say = "Quiero 1 bolso de aguayo, paso a recogerlo a la tienda"
+expect = { cart = { "Bolso de aguayo" = 1 } }
+
+[[turns]]
+say = "Ana Rojas"
+expect = { state = ["awaiting_receipt", "awaiting_payment_method"] }
+
+[[turns]]
+action = "approve"
+expect = { state = "order_completed" }
+
+[[turns]]
+say = "Gracias! Ahora quiero también 2 packs de medias"
+expect = { cart_has = { "Medias pack x3" = 2 }, cart_without = ["Bolso de aguayo"] }

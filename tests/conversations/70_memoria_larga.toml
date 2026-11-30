@@ -1,0 +1,40 @@
+# A long conversation: what the customer said at the start (name, size, colour) must still be known after
+# more than 10 messages. The agent only sees the last 10 messages, so this needs the conversation summary.
+name = "Memoria larga: lo que dijo al principio sigue valiendo después de 10 mensajes"
+agent = "moda"
+
+[[turns]]
+say = "Hola, soy Carla Mamani. Busco ropa en talla M y me gusta el color negro"
+expect = { state = ["browsing", "cart_building"] }
+
+[[turns]]
+say = "¿Qué poleras tienen?"
+expect = { says = ["bs"] }
+
+[[turns]]
+say = "¿Y chompas?"
+expect = { says = ["bs"] }
+
+[[turns]]
+say = "¿Tienen jeans?"
+expect = { says = ["jean"] }
+
+[[turns]]
+say = "¿De qué material es la chompa de alpaca?"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Hacen envíos a El Alto?"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Cuánto cuesta el envío?"
+expect = { reply = true }
+
+[[turns]]
+say = "Ok, dame un momento"
+expect = { reply = true }
+
+[[turns]]
+say = "¿Te acuerdas qué talla y qué color te dije al principio? ¿Y cómo me llamo?"
+expect = { says_any = [["talla m", "talla: m", " m "], ["negro"], ["carla"]] }

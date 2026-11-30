@@ -777,9 +777,12 @@ class ActionExecutorStage(BasePipelineStage):
                     if m.get("role") == "user"][-8:]
             if summary or said:
                 earlier = (
-                    "Earlier in the same conversation the customer said (use a value from here only if the latest "
-                    "message does not give it and the customer stated it about THIS order, e.g. their own name or "
-                    "where to send it):\n"
+                    "Earlier in the same conversation the customer said the lines below. Use a value from here when "
+                    "the latest message does not give it: the customer's own name («soy Jorge Quispe») and the "
+                    "address where they live or asked to receive it («vivo en la Av. Arce 2050») count for this "
+                    "order unless they later said otherwise. When the latest message points back («a mi casa», "
+                    "«la dirección que te di», «a mi nombre»), take the value from here. Do not use a name or an "
+                    "address that belongs to somebody or something else (the shop, a product, a question):\n"
                     + (f"Summary: {summary}\n" if summary else "")
                     + "".join(f'- "{line[:300]}"\n' for line in said)
                     + "\n"

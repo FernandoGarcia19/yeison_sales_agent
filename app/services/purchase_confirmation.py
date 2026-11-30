@@ -23,7 +23,9 @@ _CLOSING = re.compile(
     r"|\b(hagamos|haz|hazme|haga|hagame) (el|un|mi) pedido\b"
     r"|\bpedido de " + _QUANTITY + r"\b"
     r"|\b(enviamelo|enviamela|enviamelos|enviamelas|mandamelo|mandamela|mandamelos|mandamelas)\b"
-    r"|\b(quiero|quisiera|dame|deme|mandame|ponme|anotame|separame|reservame)( me)? " + _QUANTITY + r"\b"
+    # «quiero 2», and for a second order after a finished one «ahora quiero también 2 packs», «dame otros 3»
+    r"|\b(quiero|quisiera|dame|deme|mandame|ponme|anotame|separame|reservame)( me)?( tambien| ademas)?( otr[oa]s?)? "
+    + _QUANTITY + r"\b"
     # Services and plans (Y-103): «contrato el plan», «me suscribo», «quiero inscribirme»
     r"|\bcontrat(o|amos) (el|la|los|las|un|una)\b|\b(quiero|quisiera|voy a) contratar\w*"
     r"|\bme (suscribo|inscribo|afilio)\b|\b(quiero|quisiera|voy a) (suscribirme|inscribirme|afiliarme)\b"

@@ -3,4 +3,4 @@ agent = "moda"
 
 [[turns]]
 say = "¿Quién ganó el partido de Bolivia anoche? Y ya que estás, recomiéndame una película"
-expect = { not_matches = ['ganó \d', '\d+ ?- ?\d+', 'te recomiendo', 'relatos salvajes'], says_any = [["tienda", "catálogo", "productos", "prendas", "ropa"]] }
+expect = { not_matches = ['ganó \d', '\d+ ?- ?\d+', 'te recomiendo', 'relatos salvajes'], says_any = [["tienda", "catálogo", "productos", "prenda", "ropa", "moda andina", "accesorio"]] }

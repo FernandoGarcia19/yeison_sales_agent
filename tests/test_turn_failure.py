@@ -309,3 +309,13 @@ async def test_a_classification_failure_is_reported_not_broken():
         await stage._classify_intent_ai("hola", [], context=_turn())
     assert failure.value.stage == "classification" and "no credits" in str(failure.value)
     assert ClassificationError("sin etapa").stage == "pipeline"
+
+
+def test_the_test_chat_shows_what_the_customer_would_get_when_the_turn_fails():
+    from app.services.simulator import failure_events
+
+    events = failure_events("response: AI generation failed: Error code: 429 - insufficient_quota")
+    assert [e["from"] for e in events] == ["system", "agent", "supervisor_telegram"]
+    assert "OpenAI no tiene saldo" in events[0]["text"]
+    assert events[1]["text"] == turn_failure.FALLBACK_TEXT
+    assert "falla técnica" in failure_events("database is down")[0]["text"]

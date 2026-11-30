@@ -28,4 +28,4 @@ expect = { reply = true }
 
 [[turns]]
 say = "Listo, quiero 1 gorra bordada Illimani con envío a mi casa, la dirección que te di"
-expect = { cart = { "Gorra bordada Illimani" = 1 }, says_any = [["arce"]] }
+expect = { cart = { "Gorra bordada Illimani" = 1 }, says_any = [["arce"]], collected = ["Dirección de entrega"] }

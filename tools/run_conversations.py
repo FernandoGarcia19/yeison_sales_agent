@@ -74,7 +74,8 @@ class Panel:
 # --- checks ---------------------------------------------------------------------------------
 
 def _norm(text: str) -> str:
-    return (text or "").lower()
+    # WhatsApp bold (*M*) does not change what the agent said
+    return (text or "").lower().replace("*", "")
 
 
 def _cart(view: Dict[str, Any]) -> Dict[str, int]:

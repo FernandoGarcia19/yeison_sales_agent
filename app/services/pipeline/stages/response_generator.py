@@ -16,6 +16,9 @@ from app.services import cart, catalog_search, delivery, handoff, order_status, 
 from app.services import llm_usage
 from app.services.pipeline.llm_models import model_for, request_options
 
+# Actions with which a complete order moves on to payment
+_ORDER_TO_PAYMENT = {"physical_payment_initiated", "awaiting_payment_method_selection", "awaiting_payment_proof",
+                     "awaiting_bank_payment"}
 
 class ResponseGeneratorStage(BasePipelineStage):
     """
@@ -583,6 +586,13 @@ CONFIANZA: {context.intent_confidence if context.intent_confidence else 0}
             if action == "collect_checkout_data" and items:
                 # Y-56: the customer sees what they are buying before giving their data
                 prompt += "Antes de pedir los datos, muestra el pedido (CARRITO ACTUAL) con su total.\n\n"
+            elif action in _ORDER_TO_PAYMENT and context.checkout_data:
+                # The data may come from much earlier in the chat (conversation memory): the customer sees what
+                # will be used and can still correct it
+                data = "; ".join(f"{k}: {v}" for k, v in context.checkout_data.items() if v)
+                prompt += ("EL PEDIDO PASA AL PAGO CON ESTOS DATOS: " + data + ". Repite en una línea el pedido con "
+                           "su total y estos datos de entrega (nombre y dirección, o retiro en tienda) para que el "
+                           "cliente pueda corregirlos.\n\n")
             elif action == "order_cancelled":
                 prompt += "EL CLIENTE CANCELÓ EL PEDIDO: el carrito quedó vacío. Confírmaselo en una línea y ofrece ayuda.\n\n"
             elif action == "cart_updated":

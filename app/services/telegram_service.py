@@ -272,6 +272,31 @@ async def send_handoff_notification(chat_id: str, data: dict) -> None:
         logger.error("telegram_handoff_failed", error=str(e))
 
 
+async def send_busy_notification(chat_id: str, data: dict) -> bool:
+    """The business passed its hourly limit of turns: the agent answers a fixed message until the next hour."""
+    text = (
+        f"🚦 <b>TU AGENTE RECIBIÓ MUCHOS MENSAJES</b>\n\n"
+        f"Pasó el límite de {data.get('limit')} mensajes por hora. Hasta las {data.get('until')}, "
+        f"los clientes nuevos reciben «una persona de nuestro equipo te responderá». Atiéndelos por WhatsApp; "
+        f"a esa hora el agente vuelve a responder solo."
+    )
+    if simulation.current():
+        simulation.capture("telegram", text=text, buttons=[])
+        return True
+    if not settings.telegram_bot_token:
+        return False
+    url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.post(url, json={"chat_id": chat_id, "text": text, "parse_mode": "HTML"})
+            response.raise_for_status()
+        logger.info("telegram_busy_sent", chat_id=chat_id)
+        return True
+    except Exception as e:
+        logger.error("telegram_busy_failed", error=str(e))
+        return False
+
+
 _MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
 

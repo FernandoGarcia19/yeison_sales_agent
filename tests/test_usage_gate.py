@@ -108,7 +108,7 @@ def _context(**extra):
 
 async def test_rate_limit_per_customer_and_per_business(redis, monkeypatch):
     monkeypatch.setattr(usage_gate, "RATE_PER_CUSTOMER", (2, 600))
-    monkeypatch.setattr(usage_gate, "RATE_PER_TENANT", (3, 3600))
+    monkeypatch.setattr(settings, "sales_rate_per_tenant_hour", 3)
     assert [await usage_gate.allow_turn(5, 21, "+591A") for _ in range(3)] == [True, True, False]
     assert await usage_gate.allow_turn(5, 21, "+591B")  # another customer; the business is at 3
     assert not await usage_gate.allow_turn(5, 21, "+591C")  # 4th of the business this hour
@@ -171,3 +171,66 @@ async def test_halted_turns_never_reach_the_models(redis, monkeypatch):
     assert (await runner._decide_next_step(_context(halted="rate_limited")))[0] == "respond"
     halted = _context(halted="plan_limit")
     assert (await runner._response_node({"context": halted}))["context"].response_text is None
+
+
+def test_the_business_limit_is_a_setting_and_large_by_default(monkeypatch):
+    assert settings.sales_rate_per_tenant_hour >= 1000  # 300 left a busy shop without answers
+    monkeypatch.setattr(settings, "sales_rate_per_tenant_hour", 50)
+    assert usage_gate.tenant_limit() == (50, 3600)
+
+
+async def test_the_test_chat_counts_apart_from_the_real_customers(redis, monkeypatch):
+    from app.core import simulation
+
+    monkeypatch.setattr(settings, "sales_rate_per_tenant_hour", 2)
+    monkeypatch.setattr(usage_gate, "RATE_SIMULATION", (1, 3600))
+    token = simulation.activate(simulation.SimulationRun(tenant_id=5, agent_id=21, session_factory=None,
+                                                         customer_phone="+591SIM"))
+    try:
+        assert await usage_gate.limited(5, 21, "+591S1") is None
+        assert await usage_gate.limited(5, 21, "+591S2") == "business"  # the test chat used its own turns
+    finally:
+        simulation.deactivate(token)
+    # the real customers of the same business still have all theirs
+    assert [await usage_gate.limited(5, 21, f"+591R{i}") for i in range(3)] == [None, None, "business"]
+
+
+async def test_over_the_business_limit_the_customer_and_the_supervisor_are_told_once(redis, monkeypatch):
+    sent, notified = [], []
+
+    async def fake_send(to, body, from_number, media_url=None):
+        sent.append((to, body))
+        return "SM1"
+
+    async def fake_notify(**kwargs):
+        notified.append(kwargs)
+        return True
+
+    monkeypatch.setattr(stage_module, "send_whatsapp_message", fake_send)
+    monkeypatch.setattr(stage_module.NotificationService, "notify_handoff_request", staticmethod(fake_notify))
+    monkeypatch.setattr(settings, "sales_rate_per_tenant_hour", 1)
+    stage = stage_module.UsageGateStage()
+
+    assert (await stage.process(_context(sender_phone="+591A"))).halted is None
+    busy = await stage.process(_context(sender_phone="+591B"))
+    assert busy.halted == "rate_limited" and busy.response_text == usage_gate.BUSY_MESSAGE
+    assert sent == [("+591B", usage_gate.BUSY_MESSAGE)]
+    assert len(notified) == 1 and "1 mensajes por hora" in notified[0]["reason"]
+    again = await stage.process(_context(sender_phone="+591B", message_sid="3EB2"))
+    other = await stage.process(_context(sender_phone="+591C", message_sid="3EB3"))
+    assert again.response_text is None and other.response_text == usage_gate.BUSY_MESSAGE
+    assert len(sent) == 2 and len(notified) == 1  # one message per customer, one alert per hour
+
+
+async def test_over_the_customer_limit_the_turn_gets_no_answer(redis, monkeypatch):
+    sent = []
+
+    async def fake_send(to, body, from_number, media_url=None):
+        sent.append(body)
+
+    monkeypatch.setattr(stage_module, "send_whatsapp_message", fake_send)
+    monkeypatch.setattr(usage_gate, "RATE_PER_CUSTOMER", (1, 600))
+    stage = stage_module.UsageGateStage()
+    await stage.process(_context())
+    spam = await stage.process(_context(message_sid="3EB9"))
+    assert spam.halted == "rate_limited" and spam.response_text is None and sent == []

@@ -91,7 +91,7 @@ class PipelineStageError(Exception):
     def __init__(
         self,
         message: str,
-        stage: str,
+        stage: str = "pipeline",
         context: Optional[PipelineContext] = None
     ):
         self.message = message
@@ -117,4 +117,9 @@ class ClassificationError(PipelineStageError):
 
 class ActionExecutionError(PipelineStageError):
     """Raised when action execution fails."""
+    pass
+
+
+class ResponseGenerationError(PipelineStageError):
+    """Raised when the model could not write the reply and no fixed text fits."""
     pass

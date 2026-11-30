@@ -6,8 +6,8 @@ import json
 from typing import Optional
 from openai import AsyncOpenAI
 
-from app.schemas.pipeline import ConversationState, PipelineContext, IntentType
-from app.services.pipeline.base import BasePipelineStage
+from app.schemas.pipeline import ConversationState, PipelineContext
+from app.services.pipeline.base import BasePipelineStage, ResponseGenerationError
 from app.integrations.whatsapp.client import send_whatsapp_message
 from app.integrations.whatsapp.formatting import to_whatsapp
 from app.core.config import settings
@@ -115,13 +115,16 @@ class ResponseGeneratorStage(BasePipelineStage):
         try:
             response = await self._generate_ai_response(context)
         except Exception as e:
+            response = self._generate_fallback_response(context)
             self.log_error(
                 "ai_generation_failed",
                 error=str(e),
-                falling_back_to="template"
+                falling_back_to="template" if response else "turn_failure",
             )
-            # Fallback to template-based responses
-            response = self._generate_fallback_response(context)
+            if response is None:
+                # The turn fails without a reply: turn_failure tells the customer a person will answer
+                # and alerts the supervisor (Y-63)
+                raise ResponseGenerationError(f"AI generation failed: {e}", stage="response") from e
         return to_whatsapp(response)
 
     @staticmethod
@@ -665,147 +668,33 @@ NO repitas lo que el usuario dijo, simplemente responde de manera natural y úti
             text += "  FICHA:\n" + "".join(f"    {line}\n" for line in sheet)
         return text + "\n"
 
-    def _generate_fallback_response(self, context: PipelineContext) -> str:
-        """
-        Generate fallback template-based response when AI fails.
-        """
+    # What the customer already got done in this turn, said without the model (Y-63). Anything else waits
+    # for a person: a made-up generic reply («Interesante, ¿podrías darme más detalles?») to every
+    # message hid the outage on 2026-11-30, when OpenAI ran out of credits.
+    _FIXED_REPLIES = {
+        "awaiting_payment_method_selection": (
+            "Puedes pagar con *QR* (escaneas y pagas al instante) o en *efectivo/físico* "
+            "(coordinamos contigo). ¿Cuál prefieres?"
+        ),
+        "payment_method_unclear": "No me quedó claro cuál elegiste 😊 ¿*QR* o *efectivo/físico*?",
+        "physical_payment_initiated": (
+            "Listo, anoté tu pedido para pago físico/efectivo. Alguien del equipo te escribe "
+            "para coordinar el pago. ¡Gracias! 🎉"
+        ),
+        "awaiting_payment_proof": "Te acabo de enviar el código QR. Escanéalo con tu billetera digital para completar el pago.",
+        "sale_completed": "Tu compra quedó confirmada. Nuestro equipo te escribe pronto.",
+        "qr_payment_failed": "Disculpa, tuvimos un problema al enviar el QR. En un momento te escribe una persona del equipo.",
+    }
 
-        # Handle payment-flow action types first
+    def _generate_fallback_response(self, context: PipelineContext) -> Optional[str]:
+        """The fixed reply for a step of the payment that already happened, or None (a person answers)."""
         if context.action_type == "payment_proof_received":
             return self._payment_proof_response(context)
+        if context.action_type in self._FIXED_REPLIES:
+            return self._FIXED_REPLIES[context.action_type]
+        action = (context.action_result or {}).get("action")
+        return self._FIXED_REPLIES.get(action)
 
-        if context.action_type == "awaiting_payment_method_selection":
-            return (
-                "Puedes pagar con *QR* (escaneas y pagas al instante) o en *efectivo/físico* "
-                "(coordinamos contigo). ¿Cuál prefieres?"
-            )
-
-        if context.action_type == "payment_method_unclear":
-            return (
-                "No me quedó claro cuál elegiste 😊 ¿*QR* o *efectivo/físico*?"
-            )
-
-        if context.action_type == "physical_payment_initiated":
-            return (
-                "Listo, anoté tu pedido para pago físico/efectivo. Alguien del equipo te escribe "
-                "para coordinar el pago. ¡Gracias! 🎉"
-            )
-        
-        # Simple template-based responses (placeholder)
-        if context.intent == IntentType.GREETING:
-            return self._greeting_response(context)
-        
-        elif context.intent == IntentType.PRODUCT_INQUIRY:
-            return self._product_inquiry_response(context)
-        
-        elif context.intent == IntentType.PRICING_QUESTION:
-            return self._pricing_response(context)
-        
-        elif context.intent == IntentType.AVAILABILITY_CHECK:
-            return self._availability_response(context)
-        
-        elif context.intent == IntentType.PURCHASE_INTENT:
-            return self._purchase_intent_response(context)
-        
-        elif context.intent == IntentType.CLOSING:
-            return "¡Gracias por contactarnos! ¿En qué más puedo ayudarte?"
-        
-        else:
-            return "Interesante. Déjame ayudarte con eso. ¿Podrías darme más detalles?"
-    
-    def _greeting_response(self, context: PipelineContext) -> str:
-        """Generate greeting response."""
-        agent_config = context.agent_config or {}
-        agent_name = agent_config.get("name", "Yeison")
-        
-        if len(context.conversation_history) == 0:
-            return f"¡Hola! Soy {agent_name}, tu asistente de ventas. ¿En qué puedo ayudarte hoy?"
-        else:
-            return "¡Hola de nuevo! ¿En qué más puedo ayudarte?"
-    
-    def _product_inquiry_response(self, context: PipelineContext) -> str:
-        """Generate product inquiry response."""
-        products = context.relevant_products
-        
-        if not products:
-            return "Actualmente no tenemos productos disponibles. ¿Hay algo específico que estés buscando?"
-        
-        response = "Tenemos estos productos disponibles:\n\n"
-        for product in products[:3]:  # Limit to 3 products
-            response += f"• {product['name']} - {money(product['price'], self._currency(context))}\n"
-            response += f"  {product['description'][:50]}...\n\n"
-        
-        response += "¿Te interesa alguno en particular?"
-        return response
-    
-    def _pricing_response(self, context: PipelineContext) -> str:
-        """Generate pricing response."""
-        products = context.relevant_products
-        
-        if not products:
-            return "¿Qué producto te interesa? Déjame ayudarte con los precios."
-        
-        response = "Aquí están los precios:\n\n"
-        for product in products[:3]:
-            response += f"• {product['name']}: {money(product['price'], self._currency(context))}\n"
-        
-        return response
-    
-    def _availability_response(self, context: PipelineContext) -> str:
-        """Generate availability response."""
-        products = context.relevant_products
-        
-        if not products:
-            return "Lo siento, ese producto no está disponible en este momento. ¿Te gustaría ver alternativas?"
-        
-        available_count = len(products)
-        response = f"Sí, tenemos {available_count} disponibles:\n\n"
-        
-        for product in products[:3]:
-            if product.get("quantity") is None:
-                response += f"• {product['name']}\n"
-            else:
-                response += f"• {product['name']} - {product['quantity']} unidades disponibles\n"
-        
-        return response
-    
-    def _purchase_intent_response(self, context: PipelineContext) -> str:
-        """Generate purchase intent response."""
-
-        # Check if QR payment was initiated
-        if context.action_result:
-            action = context.action_result.get("action", "")
-
-            if action == "awaiting_payment_proof":
-                return "✅ Te acabo de enviar el código QR. Por favor escanéalo con tu billetera digital para completar el pago."
-            elif action == "awaiting_payment_method_selection":
-                return (
-                    "¡Perfecto! Tenemos dos métodos de pago disponibles:\n\n"
-                    "1️⃣ *QR* — Escanea el código con tu billetera digital y paga al instante.\n"
-                    "2️⃣ *Físico / Efectivo* — Uno de nuestros representantes coordinará el pago contigo.\n\n"
-                    "¿Cuál prefieres?"
-                )
-            elif action == "payment_method_unclear":
-                return (
-                    "Disculpa, no entendí tu elección. 😊\n"
-                    "Por favor indica si prefieres pagar con *QR* (billetera digital) o en *efectivo/físico*."
-                )
-            elif action == "physical_payment_initiated":
-                return (
-                    "✅ ¡Entendido! Tu pedido ha sido registrado para pago físico/efectivo. "
-                    "Nuestro equipo revisará tu solicitud y se pondrá en contacto contigo para coordinar el pago. "
-                    "¡Gracias por tu compra! 🎉"
-                )
-            elif action == "sale_completed":
-                return "Tu compra quedó confirmada. Nuestro equipo te escribe pronto."
-            elif action == "qr_payment_failed":
-                return "Disculpa, tuvimos un problema al enviar el QR. Por favor intenta de nuevo o contacta con nuestro equipo."
-            elif action == "qualify_lead":
-                return "Con gusto. ¿Qué producto quieres y cuántas unidades?"
-
-        # Default response
-        return "Con gusto te ayudo. ¿Qué producto te interesa?"
-    
     def _payment_proof_response(self, context: PipelineContext) -> str:
         """Generate response when payment proof is received."""
         

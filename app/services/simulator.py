@@ -165,6 +165,8 @@ async def _run_in_rollback(tenant_id: int, agent_id: int, session_id: str, state
 
     new_state["bank_charges"] = run.bank_charges
     events = _events(run.outbox, phone)
+    if trace.get("error") and not any(e["from"] == "agent" for e in events):
+        events += failure_events(trace["error"])
     if action == "message":
         new_state["transcript"].extend({"from": "customer", "text": text, "at": _now()} for text in texts)
     elif action == "voice":
@@ -320,6 +322,21 @@ def _events(outbox: List[Dict[str, Any]], phone: str) -> List[Dict[str, Any]]:
             names = ", ".join(f"{i.get('name') or 'Producto'} x{i.get('quantity')}" for i in item.get("items") or [])
             events.append({"from": "system", "text": f"📦 Se descontaría del stock: {names}", "at": _now()})
     return events
+
+
+def failure_events(error: str) -> List[Dict[str, Any]]:
+    """A turn that failed shows what WhatsApp would really do (turn_failure, Y-63), not an empty chat."""
+    from app.services import turn_failure
+
+    low = (error or "").lower()
+    cause = ("OpenAI no tiene saldo: el agente no puede responder hasta recargarlo (platform.openai.com → Billing)."
+             if "credit" in low or "insufficient_quota" in low
+             else "El agente no pudo responder por una falla técnica. El detalle está en «Qué entendió».")
+    return [
+        {"from": "system", "text": "⚠️ " + cause, "at": _now()},
+        {"from": "agent", "text": turn_failure.FALLBACK_TEXT, "fallback": True, "at": _now()},
+        {"from": "supervisor_telegram", "text": turn_failure.SUPERVISOR_REASON, "buttons": [], "at": _now()},
+    ]
 
 
 def _view(state: Dict[str, Any], events: List[Dict[str, Any]], trace: Dict[str, Any]) -> Dict[str, Any]:

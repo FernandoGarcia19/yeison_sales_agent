@@ -11,7 +11,7 @@ from openai import AsyncOpenAI
 from langgraph.graph import StateGraph, END
 
 from app.core.config import settings
-from app.services import llm_usage
+from app.services import followups, llm_usage
 from app.services.pipeline.llm_models import model_for, request_options
 from app.schemas.pipeline import PipelineContext, PipelineResult, PipelineStage as PipelineStageEnum
 from app.services.pipeline.base import BasePipelineStage, PipelineStageError
@@ -150,6 +150,9 @@ class PipelineRunner:
                 processing_time_ms=processing_time
             )
 
+            # Cart or payment reminder (Y-73): off by default, never in the test chat, never raises
+            await followups.after_turn(context)
+
             return result
 
         except PipelineStageError as e:
@@ -162,6 +165,7 @@ class PipelineRunner:
                 error=str(e),
                 processing_time_ms=processing_time
             )
+            await followups.after_turn(context, failed=True)
 
             return PipelineResult(
                 success=False,
@@ -181,6 +185,7 @@ class PipelineRunner:
                 error_type=type(e).__name__,
                 processing_time_ms=processing_time
             )
+            await followups.after_turn(context, failed=True)
 
             return PipelineResult(
                 success=False,

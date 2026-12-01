@@ -12,7 +12,7 @@ from app.integrations.whatsapp.client import send_whatsapp_message
 from app.integrations.whatsapp.formatting import to_whatsapp
 from app.core.config import settings
 from app.core.money import label as currency_label, money
-from app.services import cart, catalog_search, delivery, handoff, order_status, product_sheet
+from app.services import cart, catalog_search, delivery, followups, handoff, order_status, product_sheet
 from app.services import llm_usage
 from app.services.pipeline.llm_models import model_for, request_options
 
@@ -776,6 +776,11 @@ NO repitas lo que el usuario dijo, simplemente responde de manera natural y úti
                     context.cart_contents["state_before_pause"] = new_state or stored_cart.get("state_before_pause")
                     context.cart_contents["paused_until"] = stored_cart["paused_until"]
                     context.current_state = ConversationState.PAUSED
+
+                # A reminder marked this purchase cycle while the turn ran (Y-73): keep the mark
+                if stored_cart.get(followups.SENT_KEY):
+                    context.cart_contents = {followups.SENT_KEY: stored_cart[followups.SENT_KEY],
+                                             **(context.cart_contents or {})}
 
                 # Update state machine fields
                 if context.current_state is not None:

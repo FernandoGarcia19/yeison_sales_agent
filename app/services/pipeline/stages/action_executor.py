@@ -16,7 +16,7 @@ from app.models import Lead, SalesConversation
 from app.core.database import get_session_factory
 from app.core import simulation
 from app.core.config import settings
-from app.core.money import money
+from app.core.money import line, money
 from app.services import bank_qr, cart, delivery, handoff, invoice_request, llm_usage, purchase_confirmation
 from app.services import location as shared_location
 from app.services import product_photos
@@ -367,6 +367,15 @@ class ActionExecutorStage(BasePipelineStage):
         """The business's currency, loaded with the agent configuration (context_builder)."""
         return ((context.agent_config or {}).get("tenant_info") or {}).get("currency") or "BOB"
 
+    @staticmethod
+    def _order_items(context: PipelineContext) -> list:
+        """What the customer is buying: the cart. Before a cart exists, the products the message
+        matched, one unit each: their "quantity" is the stock (None for a service), not the order."""
+        items = context.cart_contents.get("items")
+        if items:
+            return items
+        return [{**p, "quantity": 1} for p in context.relevant_products]
+
     async def _is_qr_payment_enabled(self, context: PipelineContext) -> bool:
         """
         Check if QR payment is enabled for the active agent.
@@ -420,9 +429,17 @@ class ActionExecutorStage(BasePipelineStage):
 
                 sales_process = (agent.configuration or {}).get("sales_process") or {}
                 bank = bank_qr.enabled_for(sales_process)
+                static_qr = bool(sales_process.get("QR_payment"))
+                if static_qr and not bank and not sales_process.get("QR_code"):
+                    # QR switched on but no image uploaded: offering it would leave the order stuck
+                    static_qr = bool(await self._get_qr_payment_url(context))
+                    if not static_qr:
+                        self.log_error("qr_payment_enabled_without_image",
+                                       tenant_id=context.tenant_id,
+                                       agent_instance_id=context.agent_instance_id)
                 return {
                     # The bank QR is a QR payment too: the customer chooses "QR" either way
-                    "qr": bool(sales_process.get("QR_payment")) or bank,
+                    "qr": static_qr or bank,
                     "physical": bool(sales_process.get("physical_payment")),
                     "bank_qr": bank,
                 }
@@ -521,10 +538,7 @@ class ActionExecutorStage(BasePipelineStage):
                 "qr_payment_enabled_but_no_url",
                 tenant_id=context.tenant_id
             )
-            context.action_result = {
-                "error": "QR URL not configured",
-                "action": "qr_payment_failed"
-            }
+            await self._qr_not_sent(context, payment_methods, "QR URL not configured")
             return
         
         # Send QR to customer via NotificationService
@@ -573,11 +587,22 @@ class ActionExecutorStage(BasePipelineStage):
                 error=str(e),
                 error_type=type(e).__name__
             )
-            context.action_result = {
-                "action": "qr_payment_failed",
-                "error": str(e)
-            }
-    
+            await self._qr_not_sent(context, payment_methods, str(e))
+
+    async def _qr_not_sent(self, context: PipelineContext, payment_methods: dict, error: str):
+        """
+        The customer chose QR and no QR could be sent. The order must not stay stuck: with cash
+        payment on, it goes on as a cash order; otherwise a person takes over (agent paused,
+        supervisor told on WhatsApp and Telegram).
+        """
+        if payment_methods.get("physical"):
+            await self._handle_physical_payment_flow(context)
+            context.action_result = {**(context.action_result or {}), "qr_unavailable": True}
+            return
+        await self._handle_handoff_request(context, reason="No se pudo enviar el QR de pago al cliente")
+        context.action_type = "qr_payment_failed"
+        context.action_result = {**(context.action_result or {}), "qr_failed": True, "error": error}
+
     async def _handle_bank_qr_flow(self, context: PipelineContext, renewed: bool = False) -> bool:
         """
         Charge with a single-use bank QR for the exact cart total (SIP, see app/services/bank_qr.py).
@@ -1115,7 +1140,7 @@ class ActionExecutorStage(BasePipelineStage):
         
         # Send notification
         try:
-            products = context.cart_contents.get("items") or context.relevant_products
+            products = self._order_items(context)
             await NotificationService.notify_sale_completed(
                 supervisor_number=supervisor_number,
                 agent_phone=context.recipient_phone,
@@ -1169,7 +1194,8 @@ class ActionExecutorStage(BasePipelineStage):
         context.action_type = "closing"
         context.action_result = {}
     
-    async def _handle_handoff_request(self, context: PipelineContext):
+    async def _handle_handoff_request(self, context: PipelineContext,
+                                      reason: str = "Cliente solicitó hablar con una persona"):
         """
         The customer wants a person: pause the agent for this customer (Y-58) and tell the supervisor
         on WhatsApp and Telegram, where «Reanudar agente» gives the conversation back to the agent.
@@ -1193,7 +1219,7 @@ class ActionExecutorStage(BasePipelineStage):
                     agent_phone=context.recipient_phone,
                     customer_phone=context.sender_phone,
                     customer_name=customer_name,
-                    reason="Cliente solicitó hablar con una persona",
+                    reason=reason,
                     conversation_context=summary,
                 ) or notified
             except Exception as e:
@@ -1278,7 +1304,7 @@ class ActionExecutorStage(BasePipelineStage):
                 customer_name = context.profile_name or (
                     context.lead_info.get("name") if context.lead_info else None
                 )
-                proof_products = context.cart_contents.get("items") or context.relevant_products
+                proof_products = self._order_items(context)
                 await NotificationService.forward_payment_proof_to_supervisor(
                     supervisor_number=supervisor_number,
                     agent_phone=context.recipient_phone,
@@ -1295,18 +1321,17 @@ class ActionExecutorStage(BasePipelineStage):
             tg_config = (context.agent_config.get("integrations") or {}).get("telegram") or {}
             tg_chat_id = tg_config.get("supervisor_chat_id")
             if settings.telegram_bot_token and tg_config.get("enabled") and tg_chat_id:
-                # Cart wins; relevant_products is only the inventory match (with stock counts as quantity).
-                products = context.cart_contents.get("items") or context.relevant_products
+                products = self._order_items(context)
                 total = sum(
-                    float(p.get("price", 0)) * int(p.get("quantity") or 1) for p in products
+                    price * qty for price, qty in map(line, products)
                 )
                 sale_data = {
                     "phone": context.sender_phone,
                     "items": [
                         {
                             "name": p.get("name") or p.get("product_name", "Producto"),
-                            "quantity": p.get("quantity") or 1,
-                            "price": float(p.get("price", 0)),
+                            "quantity": line(p)[1],
+                            "price": line(p)[0],
                         }
                         for p in products
                     ],
@@ -1416,8 +1441,8 @@ class ActionExecutorStage(BasePipelineStage):
         # Flag proof as submitted so the AWAITING_RECEIPT gate treats messages as "review pending"
         context.cart_contents["payment_proof_submitted"] = True
 
-        products = context.cart_contents.get("items") or context.relevant_products
-        total = sum(float(p.get("price", 0)) * int(p.get("quantity") or 1) for p in products)
+        products = self._order_items(context)
+        total = sum(price * qty for price, qty in map(line, products))
 
         # Telegram notification with approve/reject buttons (no receipt file)
         tg_config = (context.agent_config.get("integrations") or {}).get("telegram") or {}
@@ -1430,8 +1455,8 @@ class ActionExecutorStage(BasePipelineStage):
                 "items": [
                     {
                         "name": p.get("name") or p.get("product_name", "Producto"),
-                        "quantity": p.get("quantity") or 1,
-                        "price": float(p.get("price", 0)),
+                        "quantity": line(p)[1],
+                        "price": line(p)[0],
                     }
                     for p in products
                 ],

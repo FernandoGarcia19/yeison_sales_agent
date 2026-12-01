@@ -25,3 +25,17 @@ def money(amount: Any, currency: Optional[str] = None) -> str:
     except (InvalidOperation, ValueError):
         return str(amount)
     return f"{label(currency)} {value:.2f}"
+
+
+def line(item: dict) -> tuple[float, int]:
+    """Unit price and quantity of an order line. An empty or bad price counts as 0 and an empty
+    or bad quantity as 1, so a service without stock (quantity None) never breaks a notice."""
+    try:
+        price = float(item.get("price") or 0)
+    except (TypeError, ValueError):
+        price = 0.0
+    try:
+        quantity = int(float(item.get("quantity") or 1))
+    except (TypeError, ValueError):
+        quantity = 1
+    return price, max(quantity, 1)

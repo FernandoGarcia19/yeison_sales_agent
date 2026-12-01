@@ -575,7 +575,11 @@ CONFIANZA: {context.intent_confidence if context.intent_confidence else 0}
         # Add action result if available
         if context.action_result:
             action = context.action_result.get("action")
-            if action == "handoff":
+            if action == "handoff" and context.action_result.get("qr_failed"):
+                prompt += ("NO SE PUDO ENVIAR EL QR DE PAGO: dile en una línea que hubo un problema con el QR y que una "
+                           "persona del equipo le escribirá por este chat para coordinar el pago. No digas que enviaste "
+                           "el QR. No sigas vendiendo.\n\n")
+            elif action == "handoff":
                 prompt += ("EL CLIENTE PIDIÓ HABLAR CON UNA PERSONA: dile en una línea que una persona del equipo le escribirá "
                            "por este chat" + ("" if context.action_result.get("notified") else
                                               " (todavía no pudimos avisar al equipo: pídele que espere un momento)") +
@@ -596,6 +600,9 @@ CONFIANZA: {context.intent_confidence if context.intent_confidence else 0}
                 prompt += ("EL PEDIDO PASA AL PAGO CON ESTOS DATOS: " + data + ". Repite en una línea el pedido con "
                            "su total y estos datos de entrega (nombre y dirección, o retiro en tienda) para que el "
                            "cliente pueda corregirlos.\n\n")
+            if context.action_result.get("qr_unavailable"):
+                prompt += ("EL QR NO ESTÁ DISPONIBLE: el pedido quedó para pago en efectivo/físico. Díselo al cliente "
+                           "y que alguien del equipo le escribe para coordinar el pago. No digas que enviaste el QR.\n\n")
             elif action == "order_cancelled":
                 prompt += "EL CLIENTE CANCELÓ EL PEDIDO: el carrito quedó vacío. Confírmaselo en una línea y ofrece ayuda.\n\n"
             elif action == "cart_updated":

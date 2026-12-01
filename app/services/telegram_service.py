@@ -3,7 +3,7 @@ import httpx
 import structlog
 from app.core import simulation
 from app.core.config import settings
-from app.core.money import money
+from app.core.money import line, money
 
 logger = structlog.get_logger()
 
@@ -50,8 +50,7 @@ async def send_payment_approval_request(
     )
     def _fmt_item(item: dict) -> str:
         name = item.get("name", "Item")
-        qty = int(item.get("quantity", 1))
-        unit_price = float(item.get("price", 0))
+        unit_price, qty = line(item)
         subtotal = unit_price * qty
         if unit_price:
             currency = sale_data.get("currency")
@@ -147,8 +146,7 @@ async def send_purchase_intent_notification(
 
     def _fmt_item(item: dict) -> str:
         name = item.get("name", "Item")
-        qty = int(item.get("quantity", 1))
-        unit_price = float(item.get("price", 0))
+        unit_price, qty = line(item)
         subtotal = unit_price * qty
         if unit_price:
             currency = sale_data.get("currency")

@@ -41,7 +41,8 @@ _YES = {"si", "sip", "dale", "ok", "okay", "okey", "oki", "listo", "claro", "per
 _FILLER = {"de", "es", "asi", "por", "favor", "porfa", "gracias", "nomas", "todo", "ya", "entonces",
            "muy", "bien", "y", "que", "lo", "esta", "seria", "senor", "senora", "hermano", "amigo", "amiga"}
 # The agent proposed the order (qualify_lead) or showed the changed cart, and waits for a confirmation
-_ORDER_OFFERS = {"purchase_intent", "cart_updated"}
+# («cart_reminder»: the reminder of an unconfirmed cart, Y-73)
+_ORDER_OFFERS = {"purchase_intent", "cart_updated", "cart_reminder"}
 # Answers after which a "yes" means "go ahead" only if the agent asked something
 _QUESTION_ACTIONS = {"pricing_inquiry", "product_inquiry", "availability_check"}
 

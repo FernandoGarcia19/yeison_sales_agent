@@ -11,7 +11,7 @@ from app.api.v1.telegram_webhook import router as telegram_webhook_router
 from app.api.v1.internal_payments import router as internal_payments_router
 from app.api.v1.internal_simulator import router as internal_simulator_router
 from app.api.v1.internal_conversations import router as internal_conversations_router
-from app.services import bank_qr, batch_manager
+from app.services import bank_qr, batch_manager, followups
 
 
 @asynccontextmanager
@@ -20,6 +20,9 @@ async def lifespan(app: FastAPI):
     # Startup
     print(f"Starting {settings.app_name} v{settings.version}")
     poller = asyncio.create_task(bank_qr.run_poller()) if bank_qr.is_configured() else None
+    # Cart and payment reminders (Y-73); only the agents that turned them on ever schedule one
+    reminders = (asyncio.create_task(followups.run_scheduler())
+                 if settings.redis_url and settings.followup_poll_seconds > 0 else None)
     if settings.batch_enabled:
         # Messages queued when the container stopped (Y-57)
         try:
@@ -31,6 +34,8 @@ async def lifespan(app: FastAPI):
     print("Shutting down...")
     if poller:
         poller.cancel()
+    if reminders:
+        reminders.cancel()
     await close_db_connections()
     await close_redis_connection()
 

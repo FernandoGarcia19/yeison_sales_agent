@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     # the supervisor is told; the per-customer limit is what stops spam and loops between bots.
     sales_rate_per_tenant_hour: int = 1500
 
+    # Cart and payment reminders (Y-73): how often the due ones are looked for; 0 stops sending them.
+    # Each agent turns them on in conversation_settings.followup (off by default).
+    followup_poll_seconds: int = 60
+
     # Telegram settings
     telegram_bot_token: Optional[str] = None
     # telegram_webhook_secret: inbound updates must carry X-Telegram-Bot-Api-Secret-Token matching this

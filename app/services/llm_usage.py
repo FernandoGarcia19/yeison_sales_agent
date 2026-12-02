@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import structlog
@@ -106,6 +107,13 @@ def record_transcription(context: Any, model: str, seconds: float, response: Any
     output_tokens = int((get("output_tokens") if usage is not None else 0) or 0)
     usd = max(float(seconds or 0), 1.0) / 60 * float(settings.transcription_usd_per_minute)
     _record(context, "sales.transcription", model, input_tokens, output_tokens, 0, Decimal(str(round(usd, 6))))
+
+
+def record_followup(tenant_id: int, agent_instance_id: int, message_sid: Optional[str]) -> None:
+    """A reminder (Y-73) counts as one WhatsApp turn of the plan; no model is called."""
+    context = SimpleNamespace(tenant_id=tenant_id, agent_instance_id=agent_instance_id,
+                              message_sid=(message_sid or "")[:80])
+    _record(context, "sales.followup", "none", 0, 0, 0, Decimal("0"))
 
 
 def _record(context: Any, feature: str, model: str, input_tokens: int, output_tokens: int, cached: int,

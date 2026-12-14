@@ -36,7 +36,7 @@ def world(monkeypatch):
                                "telegram": {"enabled": True, "supervisor_chat_id": "777"}}}
 
     async def agent_config(phone):
-        return config if phone == AGENT else None
+        return (2, config) if phone == AGENT else None
 
     async def claim(key, ttl=10):
         assert ttl == turn_failure.QUIET_SECONDS
@@ -319,3 +319,54 @@ def test_the_test_chat_shows_what_the_customer_would_get_when_the_turn_fails():
     assert "OpenAI no tiene saldo" in events[0]["text"]
     assert events[1]["text"] == turn_failure.FALLBACK_TEXT
     assert "falla técnica" in failure_events("database is down")[0]["text"]
+
+
+def test_an_empty_message_is_not_a_failure_to_apologize_for():
+    """A reaction or an edited message fails validation, but there is nothing to answer (2026-12-14 test)."""
+    assert not turn_failure.needs_fallback(Result(False, False, "ValidationStage: Message has no body and no media"))
+    assert turn_failure.needs_fallback(Result(False, False, "llm: timeout"))
+
+
+async def test_without_a_supervisor_the_owners_hear_about_the_failure(world, monkeypatch):
+    world["config"]["integrations"]["telegram"] = {}
+
+    async def team(tenant_id):
+        assert tenant_id == 2
+        return ["901", "902"]
+
+    from app.services import approvers
+    monkeypatch.setattr(approvers, "team_chats", team)
+    await turn_failure.report(Context(), exc=RuntimeError("boom"))
+    assert [chat for chat, _ in world["telegram"]] == ["901", "902"]
+
+
+async def test_reactions_and_edits_do_not_reach_the_pipeline(monkeypatch):
+    handled = []
+
+    async def fake_handle(background_tasks, webhook_data, provider):
+        handled.append(webhook_data)
+        return {"status": "queued"}
+
+    async def fake_connection(payload):
+        return {"whatsapp_phone_number": AGENT, "agent_phone": AGENT}
+
+    monkeypatch.setattr(settings, "evolution_webhook_secret", "s3cret")
+    monkeypatch.setattr(settings, "debug", False)
+    monkeypatch.setattr(webhooks, "_handle_inbound_whatsapp_webhook", fake_handle)
+    monkeypatch.setattr(webhooks, "resolve_inbound_connection", fake_connection)
+    api = FastAPI()
+    api.include_router(webhooks.router)
+    reaction = {"event": "messages.upsert", "instance": "yeison-12-ab12",
+                "data": {"key": {"remoteJid": "59170000001@s.whatsapp.net", "fromMe": False, "id": "R1"},
+                         "message": {"reactionMessage": {"text": "👍", "key": {"id": "X"}}},
+                         "messageType": "reactionMessage"}}
+    text_message = {"event": "messages.upsert", "instance": "yeison-12-ab12",
+                    "data": {"key": {"remoteJid": "59170000001@s.whatsapp.net", "fromMe": False, "id": "T1"},
+                             "message": {"conversation": "hola"}, "messageType": "conversation"}}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://t") as client:
+        ignored = await client.post("/webhooks/evolution", content=json.dumps(reaction),
+                                    headers={"x-evolution-webhook-secret": "s3cret"})
+        answered = await client.post("/webhooks/evolution", content=json.dumps(text_message),
+                                     headers={"x-evolution-webhook-secret": "s3cret"})
+    assert ignored.json() == {"status": "ignored", "reason": "empty"}
+    assert answered.status_code == 200 and len(handled) == 1 and handled[0].body == "hola"

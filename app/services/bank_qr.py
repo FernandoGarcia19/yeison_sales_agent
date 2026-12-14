@@ -478,7 +478,7 @@ async def run_followups(row_id: int) -> bool:
     # Imported here: telegram_webhook imports this module's callers
     from app.api.v1.telegram_webhook import _discount_stock
     from app.integrations.whatsapp.client import send_whatsapp_message
-    from app.services import telegram_service
+    from app.services import approvers, telegram_service
 
     async with get_session_factory()() as db:
         # skip_locked: if another worker is running these follow-ups, leave them to it
@@ -516,18 +516,18 @@ async def run_followups(row_id: int) -> bool:
                                                     body=_customer_text(kind, amount))
                         ok = True
                 elif step == "supervisor":
-                    tg = (config.get("integrations") or {}).get("telegram") or {}
-                    chat_id = tg.get("supervisor_chat_id")
-                    if not (settings.telegram_bot_token and tg.get("enabled") and chat_id):
+                    chats = await approvers.telegram_chats(agent.tenant_id if agent else None, config)
+                    if not chats:
                         ok = True  # nobody to tell
                     else:
                         note, closing = _SUPERVISOR.get(kind, (None, None))
-                        ok = await telegram_service.send_bank_qr_paid_notification(chat_id, {
-                            "phone": customer_phone, "items": cart.get("items") or [], "total_price": amount,
-                            "checkout_data": cart.get("checkout_data") or {},
-                            "invoice_requested": bool(cart.get("invoice_requested")),
-                            "sale_id": sale.id if sale else None, "note": note, "closing": closing,
-                        })
+                        for chat_id in chats:  # the agent's supervisor, or else owners and managers
+                            ok = await telegram_service.send_bank_qr_paid_notification(chat_id, {
+                                "phone": customer_phone, "items": cart.get("items") or [], "total_price": amount,
+                                "checkout_data": cart.get("checkout_data") or {},
+                                "invoice_requested": bool(cart.get("invoice_requested")),
+                                "sale_id": sale.id if sale else None, "note": note, "closing": closing,
+                            }) or ok
             except Exception as e:
                 logger.error("bank_qr_followup_failed", alias=row.alias, step=step, error=str(e))
             if ok:

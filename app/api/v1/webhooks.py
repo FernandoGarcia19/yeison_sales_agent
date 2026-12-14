@@ -129,6 +129,12 @@ async def receive_evolution_webhook(request: Request, background_tasks: Backgrou
         return {"status": "ignored", "reason": reason}
 
     webhook_data = normalize_evolution_webhook_payload(payload)
+    if not (webhook_data.body or "").strip() and not webhook_data.media_urls \
+            and not webhook_data.voice_notes and not webhook_data.location:
+        # A reaction, an edit or a deleted message: nothing to answer. Before, it failed validation and the
+        # customer got "tuve un problema, te atiende una persona".
+        logger.info("evolution_webhook_ignored", reason="empty", instance=webhook_data.instance_name)
+        return {"status": "ignored", "reason": "empty"}
     connection = await resolve_inbound_connection(payload)
     if not connection:
         logger.warning("evolution_instance_unknown", instance=webhook_data.instance_name)

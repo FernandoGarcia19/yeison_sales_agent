@@ -17,7 +17,7 @@ from app.core.database import get_session_factory
 from app.core import simulation
 from app.core.config import settings
 from app.core.money import line, money
-from app.services import bank_qr, cart, delivery, handoff, invoice_request, llm_usage, purchase_confirmation
+from app.services import approvers, bank_qr, cart, delivery, handoff, invoice_request, llm_usage, purchase_confirmation
 from app.services import location as shared_location
 from app.services import product_photos
 from app.services.pipeline.llm_models import model_for, request_options
@@ -1225,10 +1225,10 @@ class ActionExecutorStage(BasePipelineStage):
             except Exception as e:
                 self.log_error("failed_to_notify_handoff", error=str(e))
 
-        tg_config = (context.agent_config.get("integrations") or {}).get("telegram") or {}
-        if settings.telegram_bot_token and tg_config.get("enabled") and tg_config.get("supervisor_chat_id"):
+        # The agent's supervisor, or else the owners and managers with Telegram
+        for chat_id in await approvers.telegram_chats(context.tenant_id, context.agent_config):
             from app.services import telegram_service
-            await telegram_service.send_handoff_notification(tg_config["supervisor_chat_id"], {
+            await telegram_service.send_handoff_notification(chat_id, {
                 "phone": context.sender_phone,
                 "name": customer_name,
                 "message": context.message_body,
@@ -1267,7 +1267,6 @@ class ActionExecutorStage(BasePipelineStage):
             from app.services.media_downloader import download_whatsapp_media
             from app.services import r2_storage
             from app.services import telegram_service
-            from app.core.config import settings
             from app.services.whatsapp_connections import get_whatsapp_connection_for_phone
 
             proof_twilio_url = context.media_urls[0]
@@ -1316,11 +1315,10 @@ class ActionExecutorStage(BasePipelineStage):
                     currency=self._currency(context),
                 )
 
-            # 5. Telegram native upload — bytes go directly, no expiry problem.
-            # supervisor_chat_id is per-agent (stored in agent_configuration.integrations.telegram).
-            tg_config = (context.agent_config.get("integrations") or {}).get("telegram") or {}
-            tg_chat_id = tg_config.get("supervisor_chat_id")
-            if settings.telegram_bot_token and tg_config.get("enabled") and tg_chat_id:
+            # 5. Telegram native upload — bytes go directly, no expiry problem. To the agent's supervisor,
+            # or else to the owners and managers with Telegram (approvers.py), so the order never waits on nobody.
+            tg_chats = await approvers.telegram_chats(context.tenant_id, context.agent_config)
+            if tg_chats:
                 products = self._order_items(context)
                 total = sum(
                     price * qty for price, qty in map(line, products)
@@ -1341,12 +1339,16 @@ class ActionExecutorStage(BasePipelineStage):
                     "invoice_requested": bool(context.cart_contents.get("invoice_requested")),
                     "conversation_id": str(context.conversation_id or ""),
                 }
-                await telegram_service.send_payment_approval_request(
-                    chat_id=tg_chat_id,
-                    sale_data=sale_data,
-                    receipt_bytes=file_bytes,
-                    content_type=content_type,
-                )
+                for tg_chat_id in tg_chats:
+                    await telegram_service.send_payment_approval_request(
+                        chat_id=tg_chat_id,
+                        sale_data=sale_data,
+                        receipt_bytes=file_bytes,
+                        content_type=content_type,
+                    )
+            else:
+                self.log_error("no_approver_for_payment_proof", agent_instance_id=context.agent_instance_id,
+                               tenant_id=context.tenant_id)
 
             # Mark proof as submitted — keep AWAITING_RECEIPT so the Telegram
             # approve button can still transition to ORDER_COMPLETED.
@@ -1354,7 +1356,7 @@ class ActionExecutorStage(BasePipelineStage):
             context.action_result = {
                 "lead_id": lead_id,
                 "action": "payment_proof_forwarded",
-                "supervisor_notified": bool(supervisor_number),
+                "supervisor_notified": bool(supervisor_number or tg_chats),
                 "receipt_archived": True,
                 "receipt_object_key": object_key,
                 "proof_media_count": len(context.media_urls),
@@ -1445,10 +1447,9 @@ class ActionExecutorStage(BasePipelineStage):
         total = sum(price * qty for price, qty in map(line, products))
 
         # Telegram notification with approve/reject buttons (no receipt file)
-        tg_config = (context.agent_config.get("integrations") or {}).get("telegram") or {}
-        tg_chat_id = tg_config.get("supervisor_chat_id")
+        tg_chats = await approvers.telegram_chats(context.tenant_id, context.agent_config)
         tg_notified = False
-        if settings.telegram_bot_token and tg_config.get("enabled") and tg_chat_id:
+        if tg_chats:
             from app.services import telegram_service
             sale_data = {
                 "phone": context.sender_phone,
@@ -1466,10 +1467,11 @@ class ActionExecutorStage(BasePipelineStage):
                 "invoice_requested": bool(context.cart_contents.get("invoice_requested")),
                 "conversation_id": str(context.conversation_id or ""),
             }
-            await telegram_service.send_purchase_intent_notification(
-                chat_id=tg_chat_id,
-                sale_data=sale_data,
-            )
+            for tg_chat_id in tg_chats:
+                await telegram_service.send_purchase_intent_notification(
+                    chat_id=tg_chat_id,
+                    sale_data=sale_data,
+                )
             tg_notified = True
 
         # WhatsApp supervisor notification

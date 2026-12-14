@@ -13,7 +13,6 @@ from typing import Any, Optional
 import structlog
 
 from app.core import simulation
-from app.core.config import settings
 from app.core.database import get_session_factory
 from app.core.redis_client import acquire_lock
 from app.integrations.whatsapp.client import send_whatsapp_message
@@ -28,9 +27,17 @@ FALLBACK_TEXT = ("Disculpa, tuve un problema para responderte. "
 SUPERVISOR_REASON = "El agente no pudo responder por una falla técnica. Ya le avisó que lo atenderá una persona."
 
 
+EMPTY_MESSAGE = "Message has no body and no media"
+
+
 def needs_fallback(result: Any) -> bool:
-    """A finished turn that failed and left the customer without an answer."""
-    return result is not None and not result.success and not result.response_sent
+    """A finished turn that failed and left the customer without an answer.
+
+    An empty message (a reaction, an edit) fails validation but there is nothing to answer: no apology.
+    """
+    if result is None or result.success or result.response_sent:
+        return False
+    return EMPTY_MESSAGE not in str(getattr(result, "error", "") or "")
 
 
 async def _claim(agent_phone: str, user_phone: str) -> bool:
@@ -41,14 +48,15 @@ async def _claim(agent_phone: str, user_phone: str) -> bool:
         return True
 
 
-async def _agent_config(agent_phone: str) -> Optional[dict]:
+async def _agent_config(agent_phone: str) -> Optional[tuple]:
+    """(tenant_id, agent configuration) of the agent that owns this number, or None."""
     try:
         async with get_session_factory()() as db:
             found = await TenantService.identify_tenant_by_phone(db, agent_phone)
     except Exception as exc:
         logger.error("turn_failure_agent_lookup_failed", error=str(exc))
         return None
-    return (found[2] or {}) if found else None
+    return (found[0], found[2] or {}) if found else None
 
 
 async def handle_failed_turn(agent_phone: str, user_phone: str, error: Optional[str] = None,
@@ -56,10 +64,11 @@ async def handle_failed_turn(agent_phone: str, user_phone: str, error: Optional[
     """Tell the customer and the supervisor. Returns True when the customer got the fallback message."""
     if simulation.current() or not agent_phone or not user_phone:
         return False
-    config = await _agent_config(agent_phone)
-    if config is None:  # not one of our agents (or the database is down): nothing to send from
+    found = await _agent_config(agent_phone)
+    if found is None:  # not one of our agents (or the database is down): nothing to send from
         logger.error("turn_failure_unhandled", reason="agent_not_found", error=error)
         return False
+    tenant_id, config = found
     if not await _claim(agent_phone, user_phone):
         logger.info("turn_failure_already_reported", customer=user_phone)
         return False
@@ -82,10 +91,9 @@ async def handle_failed_turn(agent_phone: str, user_phone: str, error: Optional[
             )
         except Exception as exc:
             logger.error("turn_failure_supervisor_whatsapp_failed", error=str(exc))
-    telegram = integrations.get("telegram") or {}
-    if settings.telegram_bot_token and telegram.get("enabled") and telegram.get("supervisor_chat_id"):
-        from app.services import telegram_service
-        notified = await telegram_service.send_turn_failure_notification(telegram["supervisor_chat_id"], {
+    from app.services import approvers, telegram_service
+    for chat_id in await approvers.telegram_chats(tenant_id, config):  # supervisor, or owners and managers
+        notified = await telegram_service.send_turn_failure_notification(chat_id, {
             "phone": user_phone, "name": profile_name, "message": message_body, "fallback_sent": sent,
         }) or notified
 
